@@ -13,7 +13,7 @@ use tauri::{AppHandle, Emitter};
 use walkdir::WalkDir;
 
 const VIDEO: &[&str] = &["mp4", "mkv", "mov"];
-const IMAGE: &[&str] = &["png", "jpg", "jpeg", "jxr", "wdp", "exr"];
+const IMAGE: &[&str] = &["png", "jpg", "jpeg", "jxr", "wdp", "exr", "gif"];
 const WORKERS: usize = 3;
 
 #[derive(Serialize, Clone)]
@@ -42,6 +42,11 @@ pub struct Item {
     /// 0 waiting, 1 ready, 2 unreadable, 3 being read
     pub status: i64,
     pub thumb: Option<String>,
+    /// Where the trim handles were left. Both 0 when the video was never trimmed.
+    #[cfg_attr(test, serde(default))]
+    pub trim_start: f64,
+    #[cfg_attr(test, serde(default))]
+    pub trim_end: f64,
 }
 
 /// An upload that hasn't expired yet.
@@ -106,6 +111,8 @@ fn to_item(r: &Row) -> rusqlite::Result<Item> {
         review: r.get("review")?,
         status: r.get("status")?,
         thumb: r.get("thumb")?,
+        trim_start: r.get("trim_start")?,
+        trim_end: r.get("trim_end")?,
         path,
     })
 }
@@ -131,6 +138,11 @@ fn walk(root: &Path) -> (Vec<Found>, bool) {
         }
         let path = entry.path();
         if entry.file_name().to_string_lossy().starts_with(crate::export::TEMP_PREFIX) {
+            // Left behind when the app or PC stopped in the middle of making a clip.
+            let old = entry.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok());
+            if old.is_some_and(|age| age.as_secs() > 2 * 86_400) {
+                let _ = std::fs::remove_file(path);
+            }
             continue;
         }
         let ext = lower_ext(path);
@@ -188,6 +200,15 @@ impl Library {
                     size INTEGER NOT NULL, expires INTEGER NOT NULL);
                  UPDATE items SET status=0 WHERE status=3;",
             )?;
+            // Added in 0.3.0. Libraries from earlier versions keep everything they have.
+            if db.query_row("SELECT count(*) FROM pragma_table_info('items') WHERE name='trim_end'", [], |r| r.get::<_, i64>(0))? == 0 {
+                db.execute_batch(
+                    "BEGIN;
+                     ALTER TABLE items ADD COLUMN trim_start REAL NOT NULL DEFAULT 0;
+                     ALTER TABLE items ADD COLUMN trim_end REAL NOT NULL DEFAULT 0;
+                     COMMIT;",
+                )?;
+            }
             Ok(db)
         };
         let db = run().map_err(|e| e.to_string())?;
@@ -287,7 +308,7 @@ impl Library {
                     changes.any = true;
                     changes.old_thumbs.extend(thumb);
                     tx.execute(
-                        "UPDATE items SET size=?, mtime=?, taken=?, status=0, thumb=NULL WHERE id=?",
+                        "UPDATE items SET size=?, mtime=?, taken=?, status=0, thumb=NULL, trim_start=0, trim_end=0 WHERE id=?",
                         params![f.size, f.mtime, f.taken, id],
                     )?;
                 }
@@ -386,6 +407,51 @@ impl Library {
         let inner = self.inner.lock().unwrap();
         for id in ids {
             inner.db.execute(sql, [value, *id]).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn set_trim(&self, id: i64, start: f64, end: f64) -> Result<(), String> {
+        let inner = self.inner.lock().unwrap();
+        inner.db.execute("UPDATE items SET trim_start=?, trim_end=? WHERE id=?", params![start, end, id]).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    /// Puts a smaller version in the place of a video. The original goes to the Recycle Bin, and the
+    /// video keeps its name, date and everything remembered about it.
+    pub fn replace_file(&self, owner: isize, id: i64, new: &Path) -> Result<(), String> {
+        let item = self.get(id)?;
+        if item.favorite {
+            return Err("favorite".into());
+        }
+        let source = Path::new(&item.path);
+        if let Ok(t) = std::fs::metadata(source).and_then(|m| m.modified()) {
+            let _ = std::fs::File::options().write(true).open(new).and_then(|f| f.set_modified(t));
+        }
+        // Held to the end, so a scan can't see the moment without a file and forget it.
+        let inner = self.inner.lock().unwrap();
+        let folder = source.parent().unwrap_or(source);
+        // A proper name first: whatever goes wrong from here, there is always a file that can be found.
+        let mut to = crate::export::finish(new, folder, &format!("{} (new)", item.name), "mp4")?;
+        let _ = win::recycle(owner, vec![source.to_path_buf()]);
+        if source.exists() {
+            let _ = std::fs::remove_file(&to);
+            return Err("in-use".into());
+        }
+        let wanted = folder.join(format!("{}.mp4", item.name));
+        if win::rename_no_replace(&to, &wanted).is_ok() {
+            to = wanted;
+        }
+        let meta = std::fs::metadata(&to).map_err(|e| e.to_string())?;
+        let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
+        inner
+            .db
+            .execute(
+                "UPDATE items SET path=?, size=?, mtime=?, status=0, thumb=NULL WHERE id=?",
+                params![to.to_string_lossy(), meta.len() as i64, mtime, id],
+            )
+            .map_err(|e| e.to_string())?;
+        if let Some(t) = &item.thumb {
+            let _ = std::fs::remove_file(t);
         }
         Ok(())
     }
@@ -504,6 +570,51 @@ mod tests {
         sync(&lib, vec![found("renamed.mp4", 10), found("b.mp4", 20)], true);
         let item = lib.get(id).unwrap();
         assert!(item.favorite && item.path == "renamed.mp4");
+    }
+
+    #[test]
+    fn an_older_library_keeps_its_marks() {
+        let file = std::env::temp_dir().join(format!("zipclip-old-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        // The table exactly as version 0.2.0 made it.
+        let old = Connection::open(&file).unwrap();
+        old.execute_batch(
+            "CREATE TABLE items(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE COLLATE NOCASE, root TEXT NOT NULL,
+                game TEXT NOT NULL, kind TEXT NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL, taken INTEGER NOT NULL,
+                duration REAL NOT NULL DEFAULT 0, width INTEGER NOT NULL DEFAULT 0, height INTEGER NOT NULL DEFAULT 0,
+                fps REAL NOT NULL DEFAULT 0, codec TEXT NOT NULL DEFAULT '', hdr INTEGER NOT NULL DEFAULT 0,
+                audio_tracks INTEGER NOT NULL DEFAULT 0, favorite INTEGER NOT NULL DEFAULT 0,
+                review INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0, thumb TEXT);
+             INSERT INTO items(path,root,game,kind,size,mtime,taken,favorite,review,status) VALUES
+                ('a.mp4','R','G','video',10,5,5,1,1,1),('b.mp4','R','G','video',20,5,5,0,2,1);",
+        )
+        .unwrap();
+        drop(old);
+        // Twice, because the second start must not try to change it again.
+        for _ in 0..2 {
+            let lib = Library::open(&file, PathBuf::new(), Tools::new(PathBuf::new())).unwrap();
+            sync(&lib, vec![found("a.mp4", 10), found("b.mp4", 20)], true);
+            let items = lib.list("R", "").unwrap();
+            let get = |p: &str| items.iter().find(|i| i.path == p).unwrap();
+            assert!(get("a.mp4").favorite && get("a.mp4").review == 1 && get("b.mp4").review == 2);
+            assert!(get("a.mp4").status == 1 && get("a.mp4").trim_end == 0.0);
+        }
+        for end in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{end}", file.display()));
+        }
+    }
+
+    #[test]
+    fn trim_points_are_forgotten_when_the_file_changes() {
+        let lib = library();
+        sync(&lib, vec![found("a.mp4", 10)], true);
+        let id = lib.list("R", "").unwrap()[0].id;
+        lib.set_trim(id, 2.0, 4.0).unwrap();
+        sync(&lib, vec![found("renamed.mp4", 10)], true);
+        assert_eq!(lib.get(id).unwrap().trim_end, 4.0);
+        sync(&lib, vec![found("renamed.mp4", 11)], true);
+        assert_eq!(lib.get(id).unwrap().trim_end, 0.0);
     }
 
     #[test]

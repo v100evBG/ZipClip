@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { Clapperboard, HardDrive, Layers, Link, Settings as Gear, X } from "@lucide/svelte";
+  import { ChartColumn, Clapperboard, HardDrive, Layers, Link, Settings as Gear, X } from "@lucide/svelte";
   import { app, refresh, start } from "./lib/app.svelte";
+  import { batch, share } from "./lib/batch.svelte";
   import { t } from "./lib/i18n";
   import { job } from "./lib/job.svelte";
   import type { View } from "./lib/types";
@@ -10,7 +11,9 @@
   import Library from "./Library.svelte";
   import Review from "./Review.svelte";
   import Settings from "./Settings.svelte";
+  import ShrinkDialog from "./ShrinkDialog.svelte";
   import Space from "./Space.svelte";
+  import Stats from "./Stats.svelte";
   import Viewer from "./Viewer.svelte";
   import Welcome from "./Welcome.svelte";
 
@@ -19,6 +22,7 @@
     { id: "library", icon: Clapperboard },
     { id: "review", icon: Layers },
     { id: "space", icon: HardDrive },
+    { id: "stats", icon: ChartColumn },
     { id: "links", icon: Link },
     { id: "settings", icon: Gear },
   ] as const;
@@ -46,6 +50,12 @@
                   <span>{app.toast.text}</span>
                   {#if app.toast.action}<button class="btn" onclick={() => { const run = app.toast!.action!.run; app.toast = null; run(); }}>{app.toast.action.label}</button>{/if}
                 </div>
+              {/if}
+              {#if !batch.open && (batch.running || batch.unseen)}
+                <button class="note" onclick={() => (batch.open = true)}>
+                  {#if batch.running}<span class="num">{t(batch.goal === "copies" ? "makingClips" : "shrinking", { n: batch.at + 1, total: batch.queue.length })}</span><progress max="1" value={share()}></progress>
+                  {:else}<span>{t(batch.stopping ? "stopped" : "batchReady")}</span>{/if}
+                </button>
               {/if}
               {#if job.running && !job.open}
                 <button class="note" onclick={() => (job.open = true)}>
@@ -77,6 +87,7 @@
           {#if app.view === "library"}<div class="page" inert={!!app.viewer}><Library /></div>{/if}
           {#if app.view === "review"}<Review />{/if}
           {#if app.view === "space"}<Space />{/if}
+          {#if app.view === "stats"}<Stats />{/if}
           {#if app.view === "links"}<Links />{/if}
           {#if app.view === "settings"}<Settings />{/if}
           {#if app.viewer}<Viewer />{/if}
@@ -86,7 +97,7 @@
   {/if}
 {/if}
 
-{#if app.ready}<JobDialog /><CodecDialog />{/if}
+{#if app.ready}<JobDialog /><ShrinkDialog /><CodecDialog />{/if}
 
 <style>
   .shell { height: 100%; display: grid; grid-template-columns: 192px 1fr; }

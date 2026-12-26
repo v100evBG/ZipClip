@@ -27,7 +27,7 @@ const en = {
   spaceIntro: "Biggest files first. Tick what you don't need.", selected: "{n} selected, {size}", selectNone: "Clear",
   binNote: "Windows frees the space when you empty the Recycle Bin.", nothingSelected: "Nothing selected", protectedFile: "Favorite, protected",
   binned: "Moved to the Recycle Bin: {n}", binnedSome: "Moved: {n}. Not moved: {left}.", openBin: "Open Recycle Bin",
-  reviewIntro: "Pick a group, then go through it one by one.", byMonth: "Month", byGameTab: "Game", bySizeTab: "Size", allLeft: "Everything left",
+  reviewIntro: "Pick a group, then go through it one by one.", byMonth: "Month", byGameTab: "Game", bySizeTab: "Size",
   leftCount: "{n} to go, {size}", allDone: "All done", reviewAgain: "Go through again", keep: "Keep", del: "Delete", undo: "Undo", stop: "Stop",
   progress: "{n} of {total}", reviewKeys: "Swipe, or use the ← and → keys. Scroll to zoom.", nothingDeletedYet: "Nothing is deleted until the end.",
   waiting: "{n} marked for deletion, {size}", checkThem: "Check and delete", finishTitle: "Ready to clean up", finishText: "Click anything you want to keep after all.",
@@ -120,6 +120,24 @@ const en = {
   uBusy: "Wait for your clip to finish, then update.",
   uStart: "The update couldn't start. Try again later.",
   uFailed: "GitHub didn't answer properly. Try again later.",
+  stats: "Stats", surprise: "Surprise me", surpriseNote: "Plays a random old favorite", surpriseNone: "Add some videos to favorites first.",
+  select: "Select", selectAll: "Select all", compress: "Make smaller", loudness: "How loud the video is", trackGame: "Game", trackMic: "Microphone",
+  toClipboard: "Export to clipboard", toPc: "Save to PC", alsoToPc: "Save it to the PC too", saveWhere: "Where should it go?", clipboardReady: "On the clipboard. Press Ctrl+V to paste it.",
+  clipboardNote: "The clipboard is only for pasting right away, such as into a chat. Nothing is added to your clips.",
+  eTooLong: "GIFs can be up to 30 seconds long.",
+  saveAs: "Save as something else", saveAsNote: "GIFs have no sound. MP3 and OGG save only the sound.", gifTooLong: "Trim to {n} seconds or less to make a GIF. MP3 and OGG save only the sound.", gifSize: "GIF width", soundOnly: "Only the sound",
+  reviewAll: "Go through all {n}", reviewYear: "Go through {y}",
+  shrink: "Shrink", shrinkOld: "Shrink old recordings", shrinkPicked: "Make smaller", shrinkIntro: "Converts videos to a smaller format instead of deleting them",
+  goalShrink: "Replace with smaller videos", goalCopies: "Make copies under {n} MB", copiesNote: "The originals stay. The copies go to your clips folder.", makeCopies: "Make copies",
+  olderThan: "Recordings older than", anyAge: "Any age", age1: "1 month", age3: "3 months", age6: "6 months", age12: "1 year",
+  hevcNote: "Most devices can play HEVC, but not every app can.", av1Slow: "The smallest files. Fast only on RTX 40 cards and newer, very slow on others. Older devices can't play it.",
+  shrinkWarnTitle: "This lowers the picture quality", shrinkWarn: "The originals go to the Recycle Bin. Once you empty it, you can't get the better quality back.",
+  shrinkCount: "{n} videos, {size}", shrinkSaves: "Frees roughly {size}, after you empty the Recycle Bin", shrinkNone: "No videos here would get much smaller.", shrinkFavorites: "Favorites left alone: {n}", shrinkSmall: "Left alone, because they wouldn't get much smaller: {n}",
+  shrinkSure: "I understand that the quality gets lower", shrinking: "Shrinking {n} of {total}", makingClips: "Making copy {n} of {total}", savedSoFar: "Saved {size}", stopNote: "You can keep using ZipClip. Stopping keeps the videos that are already finished.",
+  stopped: "Stopped", batchReady: "Your videos are ready", batchDone: "Finished: {n}", shrinkingThis: "This video is being made smaller",
+  statFootage: "Total footage", statSpace: "Space used", statAverage: "Average length", statDrive: "Drive {drive}", statMine: "Your recordings", statOther: "Other files", statFree: "Free",
+  statGames: "Most recorded", statCount: "Videos", statMonths: "Recorded in the last 12 months", statRecords: "Records", nVideos: "{n} videos", otherGames: "{n} others",
+  recLongest: "Longest video", recBiggest: "Biggest file", recOldest: "First recording", recDay: "Busiest day", recHour: "You record most at", uDay: "d", uHour: "h", uMin: "min", uSec: "s",
 };
 export type Key = keyof typeof en;
 
@@ -150,7 +168,7 @@ const bg: Record<Key, string> = {
   spaceIntro: "Първо най-големите файлове. Отметни това, което не ти трябва.", selected: "Избрани: {n}, {size}", selectNone: "Изчисти",
   binNote: "Windows освобождава мястото, когато изпразниш кошчето.", nothingSelected: "Нищо не е избрано", protectedFile: "Любимо, защитено",
   binned: "Преместени в кошчето: {n}", binnedSome: "Преместени: {n}. Непреместени: {left}.", openBin: "Отвори кошчето",
-  reviewIntro: "Избери група и я прегледай файл по файл.", byMonth: "Месец", byGameTab: "Игра", bySizeTab: "Размер", allLeft: "Всичко останало",
+  reviewIntro: "Избери група и я прегледай файл по файл.", byMonth: "Месец", byGameTab: "Игра", bySizeTab: "Размер",
   leftCount: "Остават {n}, {size}", allDone: "Готово", reviewAgain: "Прегледай пак", keep: "Пази", del: "Изтрий", undo: "Върни", stop: "Спри",
   progress: "{n} от {total}", reviewKeys: "Плъзни или използвай клавишите ← и →. Превърти, за да увеличиш.", nothingDeletedYet: "Нищо не се изтрива до края.",
   waiting: "Отбелязани за изтриване: {n}, {size}", checkThem: "Провери и изтрий", finishTitle: "Готово за почистване", finishText: "Щракни върху това, което все пак искаш да запазиш.",
@@ -243,6 +261,24 @@ const bg: Record<Key, string> = {
   uBusy: "Изчакай клипа да стане готов и тогава обнови.",
   uStart: "Обновяването не започна. Опитай по-късно.",
   uFailed: "GitHub не отговори правилно. Опитай по-късно.",
+  stats: "Статистика", surprise: "Изненадай ме", surpriseNote: "Пуска случайно старо любимо видео", surpriseNone: "Първо добави видеа в любими.",
+  select: "Избери", selectAll: "Избери всички", compress: "Намали", loudness: "Колко силен е звукът", trackGame: "Игра", trackMic: "Микрофон",
+  toClipboard: "Експортирай в клипборда", toPc: "Запази на компютъра", alsoToPc: "Запази го и на компютъра", saveWhere: "Къде да отиде?", clipboardReady: "В клипборда е. Натисни Ctrl+V, за да го поставиш.",
+  clipboardNote: "Клипбордът е само за поставяне веднага, например в чат. Нищо не се добавя към клиповете ти.",
+  eTooLong: "GIF може да е най-много 30 секунди.",
+  saveAs: "Запази като нещо друго", saveAsNote: "GIF е без звук. MP3 и OGG запазват само звука.", gifTooLong: "За GIF изрежи до {n} секунди. MP3 и OGG запазват само звука.", gifSize: "Ширина на GIF", soundOnly: "Само звукът",
+  reviewAll: "Прегледай всички {n}", reviewYear: "Прегледай {y}",
+  shrink: "Намали", shrinkOld: "Намали старите записи", shrinkPicked: "Намали видеата", shrinkIntro: "Прави видеата по-малки, вместо да ги трие",
+  goalShrink: "Замени с по-малки видеа", goalCopies: "Направи копия под {n} MB", copiesNote: "Оригиналите остават. Копията отиват в папката за клипове.", makeCopies: "Направи копия",
+  olderThan: "Записи, по-стари от", anyAge: "Всички", age1: "1 месец", age3: "3 месеца", age6: "6 месеца", age12: "1 година",
+  hevcNote: "Повечето устройства пускат HEVC, но не всички програми.", av1Slow: "Най-малките файлове. Бързо е само с RTX 40 и по-нови карти, с други е много бавно. По-старите устройства не го пускат.",
+  shrinkWarnTitle: "Това намалява качеството на картината", shrinkWarn: "Оригиналите отиват в кошчето. След като го изпразниш, по-доброто качество не може да се върне.",
+  shrinkCount: "Видеа: {n}, {size}", shrinkSaves: "Освобождава около {size}, след като изпразниш кошчето", shrinkNone: "Тук няма видеа, които да станат много по-малки.", shrinkFavorites: "Любими, които не се пипат: {n}", shrinkSmall: "Оставени, защото няма да станат много по-малки: {n}",
+  shrinkSure: "Разбирам, че качеството ще е по-ниско", shrinking: "Намаляваме {n} от {total}", makingClips: "Правим копие {n} от {total}", savedSoFar: "Спестени {size}", stopNote: "Може да продължиш да ползваш ZipClip. Ако спреш, готовите видеа остават.",
+  stopped: "Спряно", batchReady: "Видеата са готови", batchDone: "Готови: {n}", shrinkingThis: "Това видео се намалява в момента",
+  statFootage: "Общо записано", statSpace: "Заето място", statAverage: "Средна дължина", statDrive: "Диск {drive}", statMine: "Твоите записи", statOther: "Други файлове", statFree: "Свободни",
+  statGames: "Най-много записи", statCount: "Видеа", statMonths: "Записано през последните 12 месеца", statRecords: "Рекорди", nVideos: "Видеа: {n}", otherGames: "Още {n}",
+  recLongest: "Най-дълго видео", recBiggest: "Най-голям файл", recOldest: "Първи запис", recDay: "Най-натоварен ден", recHour: "Записваш най-често в", uDay: "д", uHour: "ч", uMin: "мин", uSec: "сек",
 };
 
 export function t(key: Key, vars: Record<string, string | number> = {}): string {
@@ -258,7 +294,7 @@ export function errorText(e: unknown): string {
 }
 
 const exportErrors: Record<string, Key> = {
-  "too-short": "eTooShort", "limit-too-small": "eLimitSmall", "too-big": "eLimitSmall", "disk-full": "eDiskFull", busy: "eBusy", "bad-name": "badName", favorite: "favoriteLocked",
+  "too-short": "eTooShort", "limit-too-small": "eLimitSmall", "too-big": "eLimitSmall", "disk-full": "eDiskFull", "gif-too-long": "eTooLong", "in-use": "fileBusy", busy: "eBusy", "bad-name": "badName", favorite: "favoriteLocked",
   "no-connection": "eOffline", "upload-refused": "eRefused", "upload-full": "eFull", "upload-failed": "eUpload",
 };
 export function exportError(e: unknown): string {

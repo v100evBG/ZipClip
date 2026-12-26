@@ -27,6 +27,14 @@ export function clock(seconds: number): string {
   return h ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`;
 }
 
+/** A length in words: "3 d 4 h 12 min". */
+export function span(seconds: number): string {
+  const s = Math.round(seconds), m = Math.floor(s / 60), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  const part = (n: number, unit: Key) => (n ? `${n} ${t(unit)}` : "");
+  const parts = d ? [part(d, "uDay"), part(h % 24, "uHour"), part(m % 60, "uMin")] : h ? [part(h, "uHour"), part(m % 60, "uMin")] : [part(m, "uMin"), part(s % 60, "uSec")];
+  return parts.filter(Boolean).join(" ") || `0 ${t("uSec")}`;
+}
+
 export function day(item: Item): string {
   const d = new Date(item.taken * 1000), now = new Date();
   const start = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();

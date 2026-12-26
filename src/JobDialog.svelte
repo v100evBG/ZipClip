@@ -1,6 +1,6 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import { CircleAlert, CircleCheck, FolderOpen, Link, X } from "@lucide/svelte";
+  import { CircleAlert, CircleCheck, ClipboardCopy, Download, FolderOpen, Link, X } from "@lucide/svelte";
   import { app } from "./lib/app.svelte";
   import { size } from "./lib/format";
   import { t } from "./lib/i18n";
@@ -16,9 +16,9 @@
   const words = { lossless: "qLossless", good: "qGood", soft: "qSoft", poor: "qPoor" } as const;
   let q = $derived(job.request?.summary);
   let title = $derived(t(
-    job.stage === "ask" ? (job.kind === "replace" ? "replaceTitle" : "saveTitle")
+    job.stage === "ask" ? (job.kind === "replace" ? "replaceTitle" : job.request?.format ? "saveWhere" : "saveTitle")
     : job.stage === "running" ? (job.phase === "upload" ? "uploading" : "makingClip")
-    : job.error ? "failed" : job.result?.url ? "linkCopied" : "savedAs",
+    : job.error ? "failed" : job.result?.url ? "linkCopied" : job.clipboard ? "clipboardReady" : "savedAs",
   ));
   function submit(e: SubmitEvent) {
     e.preventDefault();
@@ -63,9 +63,15 @@
       {/if}
       <p class="bad" id="job-error" role="alert">{job.error}</p>
       <div class="row">
-        <button type="button" class="btn big" onclick={() => (job.open = false)}>{t("cancel")}</button>
-        <button class="btn primary big">{t(job.kind === "replace" ? "replaceGo" : "save")}</button>
+        {#if job.kind === "replace"}
+          <button type="button" class="btn big" onclick={() => (job.open = false)}>{t("cancel")}</button>
+          <button class="btn primary big">{t("replaceGo")}</button>
+        {:else}
+          <button type="button" class="btn big" onclick={() => begin(true)}><ClipboardCopy size={17} />{t("toClipboard")}</button>
+          <button class="btn primary big"><Download size={17} />{t("toPc")}</button>
+        {/if}
       </div>
+      {#if job.kind !== "replace"}<p class="dim note">{t("clipboardNote")}</p>{/if}
     </form>
   {:else if job.stage === "running"}
     <div class="progress"><progress max="1" value={job.done} aria-label={title}></progress><b class="num">{Math.round(job.done * 100)}%</b></div>
@@ -83,12 +89,13 @@
       <SendBox path={job.result.path} title={t("dragMe")} note="{job.result.name}, {size(job.result.size)}" thumb={job.request?.item.thumb} />
     {/if}
     <div class="row">
-      {#if job.result?.url}<button class="btn big" onclick={copy}><Link size={17} />{t(copied ? "copied" : "copyAgain")}</button>
+      {#if job.clipboard}<button class="btn big wide" onclick={() => begin()}><Download size={17} />{t("alsoToPc")}</button>
+      {:else if job.result?.url}<button class="btn big" onclick={copy}><Link size={17} />{t(copied ? "copied" : "copyAgain")}</button>
       {:else if job.result?.path}<button class="btn big" onclick={() => invoke("show_made", { path: job.result!.path })}><FolderOpen size={17} />{t("showInFolder")}</button>
-        <button class="btn big" disabled={made?.status !== 1} onclick={share}><Link size={17} />{t("getLink")}</button>{/if}
+        {#if job.request?.format !== "mp3" && job.request?.format !== "ogg"}<button class="btn big" disabled={made?.status !== 1} onclick={share}><Link size={17} />{t("getLink")}</button>{/if}{/if}
       <button class={["btn primary big", { wide: job.result?.path }]} onclick={finish}>{t("done")}</button>
     </div>
-    {#if job.result?.path}<p class="dim note">{t("linkNote")}</p>{/if}
+    {#if job.result?.path && (job.clipboard || (job.request?.format !== "mp3" && job.request?.format !== "ogg"))}<p class="dim note">{t(job.clipboard ? "clipboardNote" : "linkNote")}</p>{/if}
   {/if}
 </dialog>
 

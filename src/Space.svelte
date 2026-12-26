@@ -1,10 +1,12 @@
 <script lang="ts">
-  import { Star, Trash2 } from "@lucide/svelte";
+  import { Shrink, Star, Trash2 } from "@lucide/svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { app } from "./lib/app.svelte";
   import { binWithToast } from "./lib/bin";
+  import { openBatch } from "./lib/batch.svelte";
   import * as f from "./lib/format";
   import { t } from "./lib/i18n";
+  import type { Disk } from "./lib/types";
   import Media from "./Media.svelte";
   import Thumb from "./Thumb.svelte";
   import Virtual from "./Virtual.svelte";
@@ -15,10 +17,10 @@
   let total = $derived(chosen.reduce((s, i) => s + i.size, 0));
   let rows = $derived(items.map((item) => ({ key: item.id, height: 70, item })));
   let used = $derived(items.reduce((s, i) => s + i.size, 0));
-  let disk = $state<{ free: number; drive: string } | null>(null);
+  let disk = $state<Disk | null>(null);
   $effect(() => {
     void items.length;
-    invoke<{ free: number; drive: string }>("disk_space").then((d) => (disk = d)).catch(() => {});
+    invoke<Disk[]>("disk_space").then((d) => (disk = d[0] ?? null)).catch(() => {});
   });
   let shown = $derived(items.find((i) => i.id === current) ?? items[0]);
 
@@ -50,7 +52,7 @@
     </Virtual></div>
     <div class="preview">
       {#if shown && !busy}
-        <div class="media">{#key shown.id}<Media item={shown} />{/key}</div>
+        <div class="media">{#key shown.id}<Media item={shown} mini />{/key}</div>
         <h2>{f.label(shown)}</h2>
         <p class="dim num">{shown.date_label} {shown.time_label}</p>
         <p class="dim num">{[f.game(shown), f.resolution(shown)].filter(Boolean).join(", ")}</p>
@@ -59,6 +61,7 @@
     <footer>
       <div><b class="num">{chosen.length ? t("selected", { n: chosen.length, size: f.size(total) }) : t("nothingSelected")}</b><p class="dim">{t("binNote")}</p></div>
       {#if chosen.length}<button class="btn plain" onclick={() => (picked = {})}>{t("selectNone")}</button>{/if}
+      <button class="btn big" title={t("shrinkIntro")} onclick={() => openBatch(chosen.filter((i) => i.kind === "video").map((i) => i.id))}><Shrink size={18} />{t(chosen.length ? "shrink" : "shrinkOld")}</button>
       <button class="btn danger big" disabled={!chosen.length || busy} onclick={remove}><Trash2 size={18} />{t("toBin")}</button>
     </footer>
   </div>

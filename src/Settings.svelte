@@ -4,6 +4,7 @@
   import Codecs from "./Codecs.svelte";
   import { app, installUpdate, saveSettings, toast } from "./lib/app.svelte";
   import { clipsFolder, pickClipsFolder, pickFolder } from "./lib/folder";
+  import { batch } from "./lib/batch.svelte";
   import { job } from "./lib/job.svelte";
   import { t, updateError } from "./lib/i18n";
   import { DISCORD, type Settings } from "./lib/types";
@@ -89,7 +90,7 @@
     <h2>{t("updates")}</h2>
     <div class="stack">
       <div class="line"><span class="num">{t("version", { v: app.version })}</span><button class="btn" disabled={checking} onclick={check}><RefreshCw size={16} />{t(checking ? "checking" : "checkNow")}</button></div>
-      {#if found}<div class="line"><b>{t("updateFound", { v: found })}</b><button class="btn primary" disabled={job.running} onclick={installUpdate}>{t("updateNow")}</button></div>
+      {#if found}<div class="line"><b>{t("updateFound", { v: found })}</b><button class="btn primary" disabled={job.running || batch.running} onclick={installUpdate}>{t("updateNow")}</button></div>
       {:else if answer}<p role="status">{answer}</p>{/if}
       <label class="check"><input type="checkbox" checked={app.settings.check_updates} onchange={(e) => saveSettings({ check_updates: e.currentTarget.checked })} />{t("autoCheck")}</label>
       <details>

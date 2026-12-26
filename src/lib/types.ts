@@ -8,6 +8,8 @@ export interface Item {
   /** 0 waiting, 1 ready, 2 unreadable, 3 being read */
   status: number;
   thumb: string | null;
+  /** Where the trim handles were left, both 0 for the whole video. */
+  trim_start: number; trim_end: number;
 }
 export interface Settings {
   folder: string | null; lang: "en" | "bg"; theme: "system" | "light" | "dark"; accent: string | null;
@@ -17,7 +19,8 @@ export interface Settings {
 export interface Codecs { h264: boolean; hevc: boolean; av1: boolean; newest_hevc: boolean }
 /** Largest file each kind of Discord account can send, in MB. */
 export const DISCORD = { free: 20, basic: 50, nitro: 500 };
-export type View = "library" | "review" | "space" | "links" | "settings";
+export type View = "library" | "review" | "space" | "stats" | "links" | "settings";
+export interface Disk { free: number; total: number; drive: string }
 
 export interface Link { id: number; name: string; url: string; size: number; expires: number; date_label: string }
 export interface Options {

@@ -1,6 +1,9 @@
 <script lang="ts">
-  import { Scissors, Search, SlidersHorizontal, Star, X } from "@lucide/svelte";
-  import { app, setFavorite } from "./lib/app.svelte";
+  import { Check, Dices, Scissors, Search, Shrink, SlidersHorizontal, Star, Trash2, X } from "@lucide/svelte";
+  import { app, setFavorite, setFavorites, surprise } from "./lib/app.svelte";
+  import { batch, openBatch } from "./lib/batch.svelte";
+  import { binWithToast } from "./lib/bin";
+  import { job } from "./lib/job.svelte";
   import * as f from "./lib/format";
   import { t, type Key } from "./lib/i18n";
   import type { Item } from "./lib/types";
@@ -72,6 +75,38 @@
     return out;
   });
 
+  // Choosing several files. Ones hidden by a filter don't count.
+  let picked = $state.raw(new Set<number>()), anchor = 0, deleting = $state(false);
+  let chosen = $derived(picked.size ? shown.filter((i) => picked.has(i.id)) : []);
+  let removable = $derived(chosen.filter((i) => !i.favorite));
+  let clips = $derived(chosen.filter((i) => i.kind === "video" && i.status === 1));
+  let allFavorite = $derived(chosen.length > 0 && !removable.length);
+  function pick(id: number, range: boolean) {
+    const next = new Set(picked), from = order.indexOf(anchor), to = order.indexOf(id);
+    if (range && from >= 0) for (const i of order.slice(Math.min(from, to), Math.max(from, to) + 1)) next.add(i);
+    else if (!next.delete(id)) next.add(id);
+    anchor = id;
+    picked = next;
+  }
+  function click(e: MouseEvent, id: number) {
+    if (chosen.length || e.ctrlKey || e.shiftKey) pick(id, e.shiftKey);
+    else app.viewer = { ids: order, id };
+  }
+  async function remove() {
+    if (deleting || !removable.length) return;
+    deleting = true;
+    await binWithToast(removable.map((i) => i.id));
+    picked = new Set();
+    deleting = false;
+  }
+  function keys(e: KeyboardEvent) {
+    find(e);
+    if (app.viewer || job.open || batch.open || (e.target as HTMLElement).closest("input, select, dialog")) return;
+    if (e.ctrlKey && e.code === "KeyA") { e.preventDefault(); picked = new Set(order); }
+    if (e.key === "Escape") picked = new Set();
+    if (e.key === "Delete") remove();
+  }
+
   function find(e: KeyboardEvent) {
     if (!e.ctrlKey || e.key.toLowerCase() !== "f" || app.viewer) return;
     e.preventDefault();
@@ -102,6 +137,7 @@
         <button class={["btn", { on: from === value }]} aria-pressed={from === value} onclick={() => (from = value)}>{t(label)}</button>
       {/each}
     </div>
+    <button class="btn" title={t("surpriseNote")} onclick={surprise}><Dices size={17} />{t("surprise")}</button>
     <i class="break"></i>
     <select class={{ on: game }} bind:value={game} aria-label={t("game")}><option value="">{t("allGames")}</option>{@render names(games)}</select>
     <select class={{ on: kind }} bind:value={kind} aria-label={t("showOnly")}>
@@ -129,11 +165,14 @@
           {:else}
             <div class="grid" style:height="{line.height}px" style:grid-template-columns="repeat({columns}, minmax(0, 1fr))">
               {#each line.items as item (item.id)}
-                <div class="card">
-                  <button class="open" onclick={() => (app.viewer = { ids: order, id: item.id })} aria-label="{f.label(item)}, {f.day(item)} {item.time_label}">
+                <div class={["card", { picked: picked.has(item.id) }]}>
+                  <button class="open" onclick={(e) => click(e, item.id)} aria-label="{f.label(item)}, {f.day(item)} {item.time_label}">
                     <Thumb {item}>{#if f.isClip(item)}<span class="tag"><Scissors size={12} />{t("clip")}</span>{/if}</Thumb>
                     <strong>{f.label(item)}</strong>
                     <span class="dim num">{group === "gDay" ? item.time_label : f.day(item)}, {f.size(item.size)}</span>
+                  </button>
+                  <button class={["tick", { on: picked.has(item.id), show: chosen.length }]} role="checkbox" aria-checked={picked.has(item.id)} title={t("select")} aria-label="{t('select')}: {f.label(item)}" onclick={(e) => pick(item.id, e.shiftKey)}>
+                    {#if picked.has(item.id)}<Check size={18} strokeWidth={3} />{/if}
                   </button>
                   <button class={["star", { fav: item.favorite }]} title={t(item.favorite ? "removeFavorite" : "addFavorite")} aria-label={t(item.favorite ? "removeFavorite" : "addFavorite")} onclick={() => setFavorite(item, !item.favorite)}>
                     <Star size={17} fill={item.favorite ? "currentColor" : "none"} />
@@ -154,9 +193,20 @@
       </div>
     {/if}
   </div>
+  {#if chosen.length}
+    <footer>
+      <b class="num">{t("selected", { n: chosen.length, size: f.size(chosen.reduce((s, i) => s + i.size, 0)) })}</b>
+      <button class="btn plain" onclick={() => (picked = new Set(order))}>{t("selectAll")}</button>
+      <button class="btn plain" onclick={() => (picked = new Set())}>{t("selectNone")}</button>
+      <span></span>
+      <button class="btn" onclick={() => setFavorites(chosen.map((i) => i.id), !allFavorite)}><Star size={16} fill={allFavorite ? "currentColor" : "none"} />{t(allFavorite ? "removeFavorite" : "addFavorite")}</button>
+      <button class="btn" disabled={!clips.length} onclick={() => openBatch(clips.map((i) => i.id))}><Shrink size={16} />{t("compress")}</button>
+      <button class="btn danger" disabled={!removable.length || deleting} title={allFavorite ? t("favoriteLocked") : undefined} onclick={remove}><Trash2 size={16} />{t("del")}</button>
+    </footer>
+  {/if}
 </div>
 
-<svelte:window onkeydown={find} />
+<svelte:window onkeydown={keys} />
 
 <style>
   .lib { height: 100%; display: flex; flex-direction: column; }
@@ -181,6 +231,12 @@
   .grid { display: grid; gap: 14px; padding: 0 20px; align-content: start; }
   .tag { position: absolute; left: 6px; bottom: 6px; display: flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 4px; background: rgb(0 0 0 / 0.78); color: #fff; font-size: 12px; }
   .card { position: relative; min-width: 0; }
+  .card.picked :global(.thumb) { outline: 3px solid var(--accent-line); outline-offset: -3px; }
+  .tick { position: absolute; top: 6px; left: 6px; width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 2px solid #fff; border-radius: 7px; background: rgb(0 0 0 / 0.62); color: #fff; opacity: 0; transition: opacity 150ms ease-out; }
+  .tick.on { background: var(--accent); color: var(--on-accent); }
+  .card:hover .tick, .tick:focus-visible, .tick.show { opacity: 1; }
+  footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 20px; border-top: 1px solid var(--line); background: var(--side); }
+  footer span { flex: 1; }
   .open { display: grid; width: 100%; padding: 0; border: 0; background: none; text-align: left; border-radius: 7px; }
   .open strong { font-weight: 600; margin-top: 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .open :global(img) { transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1); }

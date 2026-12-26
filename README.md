@@ -15,12 +15,17 @@ ZipClip tells you when there is a new version, and **Update now** installs it.
 
 - **Library:** finds videos and screenshots in your ShadowPlay folder. Search by name, game or date, show only recordings or only your clips, and sort, filter and group by date, game, size, length, resolution or video format.
 - **Watch:** skip back and forward, change the speed from 0.25× to 4×, step frame by frame, and go through your files without leaving full screen.
-- **Trim:** drag the handles on the timeline. A quick cut keeps the exact quality, an exact cut starts on the very frame you chose.
+- **Trim:** drag the handles on the timeline, with the loudness of the game and microphone shown below. The handles stay where you left them. A quick cut keeps the exact quality, an exact cut starts on the very frame you chose.
 - **Make it fit:** pick Discord's free limit or any size, and the result always stays under it. Separate sound levels for the game and the microphone, video format, resolution, frame rate and audio tracks are there if you need them.
 - **Share:** drag any file into Discord or copy it and paste, with no smaller copy needed if it already fits. Or get a [filebin.net](https://filebin.net) link with one click. Anyone with the link can download or delete the file, and it expires after about a week.
 - **Save a frame** as a picture, and turn HDR screenshots into normal ones.
-- **Keep or delete:** go through a month, a game or a size group one file at a time and swipe to decide. Nothing is deleted until the end.
+- **Keep or delete:** go through a year, a month, a game or a size group one file at a time and swipe to decide. Nothing is deleted until the end.
 - **Free up space:** the biggest files first, with a preview and the free space on your disk.
+- **Shrink old recordings:** converts them to HEVC or AV1 instead of deleting them. This lowers the quality somewhat, and the originals go to the Recycle Bin.
+- **Several at once:** select files in the library to favorite, delete or make them smaller together.
+- **GIF, MP3 and OGG:** save a short part as a GIF, or just the sound.
+- **Stats:** space, hours of footage and your most recorded games.
+- **Export to clipboard:** clips, GIFs, sound and pictures can be made just for pasting into a chat, without adding a file to your clips.
 - **Favorites:** protected from every kind of cleanup.
 - **Rename**, English and Bulgarian, light and dark mode, and your Windows accent color.
 
@@ -40,6 +45,7 @@ It reads H.264, HEVC and AV1 recordings, including HDR and separate microphone t
 | ↑ ↓, M | Volume, sound off |
 | 0 to 9, Home, End | Jump to a part of the video |
 | F, F11 or double-click | Full screen |
+| I, O | Start or end the clip here |
 | Page Up, Page Down | Previous or next file |
 
 In **Keep or delete** the arrows decide, so there they only move through the video in full screen. In **Free up space** the arrows, numbers, Home and End also work only in full screen.

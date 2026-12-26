@@ -1,15 +1,17 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { ArrowLeft, Camera, ChevronLeft, ChevronRight, Download, FolderOpen, Link, Minimize, Pencil, Star, Trash2 } from "@lucide/svelte";
-  import { app, refresh, replace, setFavorite, toast } from "./lib/app.svelte";
+  import { app, replace, setFavorite, setTrim } from "./lib/app.svelte";
   import { binWithToast } from "./lib/bin";
+  import { batch } from "./lib/batch.svelte";
   import * as f from "./lib/format";
-  import { errorText, exportError, t } from "./lib/i18n";
-  import { ask, job, showResult } from "./lib/job.svelte";
+  import { errorText, t } from "./lib/i18n";
+  import { ask, job } from "./lib/job.svelte";
   import { stage, toggleFull, wake } from "./lib/playback.svelte";
-  import type { Done, Item } from "./lib/types";
-  import { untrack } from "svelte";
+  import type { Item } from "./lib/types";
+  import { onDestroy, untrack } from "svelte";
   import ExportPanel from "./ExportPanel.svelte";
+  import Loudness from "./Loudness.svelte";
   import Media from "./Media.svelte";
   import Player from "./Player.svelte";
   import SendBox from "./SendBox.svelte";
@@ -21,24 +23,54 @@
   let name = $state(""), error = $state(""), nameBox = $state<HTMLInputElement>();
   /** Closed while Windows renames or moves the file, because an open file can't be changed. */
   let busy = $state(false);
-  let released = $derived(busy || (job.running && job.kind === "replace" && job.request?.item.id === app.viewer?.id));
+  let released = $derived(busy || (batch.current !== null && batch.current === app.viewer?.id) || (job.running && job.kind === "replace" && job.request?.item.id === app.viewer?.id));
   let start = $state(0), end = $state(0), time = $state(0), volume = $state(1), mic = $state(1);
   let player = $state<Player>(), media = $state<HTMLDivElement>();
 
   $effect(() => { if (app.viewer && !item && !released) app.viewer = null; });
+  let unsaved: { id: number; a: number; b: number } | null = null, trimTimer = 0;
+  function saveTrim() {
+    clearTimeout(trimTimer);
+    if (unsaved) setTrim(unsaved.id, unsaved.a, unsaved.b);
+    unsaved = null;
+  }
   // Start fresh for each file, but not when the same file is merely renamed or read again.
   // The length arrives a moment after a new file is found.
   let shown = $derived(item && `${item.id} ${item.duration}`);
   $effect.pre(() => {
     if (!shown) return;
     untrack(() => {
+      saveTrim();
       name = f.label(item!);
       error = "";
-      start = time = 0;
-      end = item!.duration;
+      const trimmed = item!.trim_end > 0 && item!.trim_end <= item!.duration + 0.05;
+      time = 0;
+      start = trimmed ? item!.trim_start : 0;
+      end = trimmed ? Math.min(item!.trim_end, item!.duration) : item!.duration;
       volume = mic = 1;
     });
   });
+
+  // Remembers the handles a moment after they stop moving, or at once when leaving the file.
+  $effect(() => {
+    const from = start, to = end, i = untrack(() => item);
+    if (!i || i.kind !== "video" || !(i.duration > 0)) return;
+    const [a, b] = from < 0.05 && i.duration - to < 0.05 ? [0, 0] : [from, to];
+    clearTimeout(trimTimer);
+    unsaved = a === i.trim_start && b === i.trim_end ? null : { id: i.id, a, b };
+    if (unsaved) trimTimer = window.setTimeout(saveTrim, 400);
+  });
+  onDestroy(saveTrim);
+  function markStart() {
+    if (time > end - 0.5) return;
+    start = time;
+    player?.say(t("startHere"));
+  }
+  function markEnd() {
+    if (time < start + 0.5) return;
+    end = time;
+    player?.say(t("endHere"));
+  }
 
   function step(by: number) {
     const id = app.viewer?.ids[at + by];
@@ -81,14 +113,9 @@
     const base = f.label(item!);
     return base.endsWith(` ${tag}`) ? base : `${base} ${tag}`;
   }
-  async function picture(tag: string) {
+  function picture(tag: string) {
     player?.pause();
-    try {
-      showResult(item!, await invoke<Done>("save_picture", { id: item!.id, at: time, name: shortName(tag) }));
-      refresh(true);
-    } catch (e) {
-      toast(exportError(e));
-    }
+    ask("save", { item: item!, options: {}, trimmed: false, summary: null, format: "picture", at: time }, shortName(tag));
   }
   function key(e: KeyboardEvent) {
     if (job.open || (e.target as HTMLElement).closest("input, select")) return;
@@ -98,6 +125,10 @@
     if (e.key === "PageUp" || (picture && e.key === "ArrowLeft")) { e.preventDefault(); step(-1); }
     if (e.key === "PageDown" || (picture && e.key === "ArrowRight")) { e.preventDefault(); step(1); }
     if (picture && !e.ctrlKey && !e.repeat && (e.code === "KeyF" || e.key === "F11")) { e.preventDefault(); toggleFull(media!); }
+    if (editable && !released && !e.ctrlKey && !e.altKey && !e.repeat) {
+      if (e.code === "KeyI") markStart();
+      if (e.code === "KeyO") markEnd();
+    }
     if (e.key === "F2") { e.preventDefault(); nameBox?.focus(); }
   }
   let info = $derived(item && [
@@ -129,7 +160,7 @@
       <div class="left">
         <div class="media" bind:this={media} data-fullscreen>
           {#if !released}{#key item.id}
-            {#if editable}<Player bind:this={player} {item} autoplay={app.settings.autoplay} range={{ start, end }} gain={volume} {mic} arrows bind:time />{:else}<Media {item} autoplay={app.settings.autoplay} arrows />{/if}
+            {#if editable}<Player bind:this={player} {item} autoplay={app.settings.autoplay || app.viewer?.play} range={{ start, end }} gain={volume} {mic} arrows bind:time />{:else}<Media {item} autoplay={app.settings.autoplay} arrows />{/if}
           {/key}{:else}<div class="wait"></div>{/if}
           {#if stage.full}
             <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -142,10 +173,11 @@
           {/if}
         </div>
         {#if editable}
-          {#key item.id}<Timeline {item} bind:start bind:end {time} onseek={jump} />{/key}
+          {#key item.id}<Timeline {item} bind:start bind:end {time} onseek={jump} />
+            {#if item.audio_tracks}<Loudness {item} {start} {end} {time} onseek={(to) => jump(to, true)} />{/if}{/key}
           <div class="row">
-            <button class="btn" onclick={() => (start = Math.min(time, end - 0.5))} disabled={time > end - 0.5}>{t("startHere")}</button>
-            <button class="btn" onclick={() => (end = Math.max(time, start + 0.5))} disabled={time < start + 0.5}>{t("endHere")}</button>
+            <button class="btn" title="{t('startHere')} (I)" onclick={markStart} disabled={time > end - 0.5}>{t("startHere")}</button>
+            <button class="btn" title="{t('endHere')} (O)" onclick={markEnd} disabled={time < start + 0.5}>{t("endHere")}</button>
             <span class="num">{t("keeping", { n: f.clock(end - start), total: f.clock(item.duration) })}</span>
             {#if start > 0 || end < item.duration}<button class="btn plain" onclick={() => { start = 0; end = item!.duration; }}>{t("wholeVideo")}</button>{/if}
             <button class="btn push" onclick={() => picture(t("sFrame"))}><Camera size={16} />{t("saveFrame")}</button>
@@ -216,6 +248,7 @@
   footer { border-top: 1px solid var(--line); padding-top: 8px; }
   footer p { max-width: none; white-space: pre-wrap; font-size: 13px; }
   .acts { display: flex; margin: 2px 0 0 -13px; }
+  @media (max-width: 920px) { .acts { margin-left: -8px; } .acts .btn { padding: 0 8px; gap: 6px; } }
   .picture { display: grid; gap: 10px; }
   .del { color: var(--bad); }
   aside { min-height: 0; }

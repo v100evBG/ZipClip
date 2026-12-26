@@ -191,6 +191,49 @@ pub fn microphone(tools: &Tools, path: &Path, out: &Path) -> Result<Child, Strin
         .map_err(|e| e.to_string())
 }
 
+/// Plays one sound track as plain numbers: one channel, 8000 a second, 16 bits each.
+pub fn sound_samples(tools: &Tools, path: &Path, track: i64) -> Result<Child, String> {
+    tools
+        .ffmpeg_background()
+        .arg("-i")
+        .arg(path)
+        .args(["-map", &format!("0:a:{track}"), "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())
+}
+
+/// How loud each of `parts` equal pieces is, from 0 (silent, -60 dB or less) to 255.
+pub fn loudness(mut samples: impl Read, length: f64, parts: usize) -> Vec<u8> {
+    let total = (length * 8000.0).max(1.0);
+    let mut sums = vec![(0.0f64, 0u32); parts];
+    let (mut buf, mut filled, mut at) = (vec![0u8; 64 * 1024], 0, 0usize);
+    loop {
+        match samples.read(&mut buf[filled..]) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => filled += n,
+        }
+        for s in buf[..filled].chunks_exact(2) {
+            let v = i16::from_le_bytes([s[0], s[1]]) as f64 / 32768.0;
+            let part = &mut sums[((at as f64 / total * parts as f64) as usize).min(parts - 1)];
+            part.0 += v * v;
+            part.1 += 1;
+            at += 1;
+        }
+        // Half a number can be left over at the end of a read.
+        let rest = filled % 2;
+        buf[0] = buf[filled - rest];
+        filled = rest;
+    }
+    sums.iter()
+        .map(|&(sum, n)| {
+            let db = 10.0 * (sum / n.max(1) as f64).max(1e-12).log10();
+            ((db + 60.0) / 60.0 * 255.0).clamp(0.0, 255.0) as u8
+        })
+        .collect()
+}
+
 /// A running conversion to H.264 for videos the built-in player can't open.
 /// The page pulls data when it needs more, so FFmpeg pauses by itself when the pipe is full.
 pub struct Preview {

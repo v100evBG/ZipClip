@@ -1,11 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { app, loadLinks, refresh } from "./app.svelte";
+import { batch } from "./batch.svelte";
 import { exportError } from "./i18n";
 import type { Done, Item, Options, Summary } from "./types";
 
-type Kind = "save" | "replace" | "link" | "picture";
-interface Request { item: Item; options: Partial<Options>; trimmed: boolean; summary: Summary | null }
+type Kind = "save" | "replace" | "link";
+interface Request { item: Item; options: Partial<Options>; trimmed: boolean; summary: Summary | null; /** Something else than a video. */ format?: "gif" | "mp3" | "ogg" | "picture"; width?: number;
+  /** Which frame to take when saving a picture. */ at?: number }
 
 /** The one clip being made or shared, and the pop-up about it. It outlives the screens, so work goes on while moving around. */
 class Job {
@@ -16,6 +18,8 @@ class Job {
   done = $state(0);
   name = $state("");
   error = $state("");
+  /** Made for pasting only, not saved among the clips. */
+  clipboard = $state(false);
   request = $state.raw<Request | null>(null);
   result = $state.raw<Done | null>(null);
   /** It finished while the pop-up was hidden. */
@@ -29,31 +33,31 @@ listen<{ phase: "convert" | "upload"; done: number }>("job", ({ payload }) => {
   job.done = payload.done;
 });
 
-/** Opens the pop-up. Saving asks for a name first and replacing asks to confirm, a link starts right away. */
+/** Opens the pop-up, or returns false when something else is still being made. Saving asks for a name first and replacing asks to confirm, a link starts right away. */
 export function ask(kind: Kind, request: Request, name = "") {
-  if (job.running) return void (job.open = true);
+  if (job.running) return !(job.open = true);
+  if (batch.running) return !(batch.open = true);
   Object.assign(job, { kind, request, name, error: "", result: null, stage: "ask", open: true });
   if (kind === "link") begin();
+  return true;
 }
 
-/** Shows a file that is already finished, such as a saved frame. */
-export function showResult(item: Item, result: Done) {
-  if (job.running) return;
-  Object.assign(job, { kind: "picture", request: { item, options: {}, trimmed: false, summary: null }, result, error: "", stage: "done", open: true });
-}
-
-export async function begin() {
-  const { item, options, summary } = job.request!;
+export async function begin(clipboard = false) {
+  const { item, options, summary, format, width, at } = job.request!;
   const { kind } = job;
-  Object.assign(job, { stage: "running", phase: kind === "link" && (item.kind === "image" || summary?.untouched) ? "upload" : "convert", done: 0, error: "" });
+  Object.assign(job, { stage: "running", phase: kind === "link" && (item.kind === "image" || summary?.untouched) ? "upload" : "convert", done: 0, error: "", clipboard });
   try {
-    const result = await invoke<Done>(kind === "link" ? "share_item" : "export_clip", {
-      id: item.id, options, ...(kind === "link" ? {} : { name: job.name, replace: kind === "replace" }),
-    });
+    const { name } = job, id = item.id;
+    const result = await (
+      kind === "link" ? invoke<Done>("share_item", { id, options })
+      : format === "picture" ? invoke<Done>("save_picture", { id, at: at ?? 0, name, clipboard })
+      : format ? invoke<Done>("export_other", { id, options, name, format, width: width ?? 480, clipboard })
+      : clipboard ? invoke<Done>("clip_to_clipboard", { id, options, name })
+      : invoke<Done>("export_clip", { id, options, name, replace: kind === "replace" }));
     if (result.url) {
       await invoke("copy_text", { text: result.url }).catch(() => {});
       loadLinks();
-    } else {
+    } else if (!clipboard) {
       await refresh(true);
       if (kind === "replace") follow(item.id, result);
     }

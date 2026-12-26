@@ -22,7 +22,7 @@ class App {
   links = $state.raw<Link[]>([]);
   view = $state<View>("library");
   /** Files the open viewer steps through, and which one is showing. */
-  viewer = $state.raw<{ ids: number[]; id: number } | null>(null);
+  viewer = $state.raw<{ ids: number[]; id: number; /** Starts playing whatever the settings say. */ play?: boolean } | null>(null);
   toast = $state.raw<{ text: string; action?: { label: string; run: () => void } } | null>(null);
 }
 export const app = new App();
@@ -136,9 +136,31 @@ export function toast(text: string, action?: { label: string; run: () => void })
   toastTimer = window.setTimeout(() => (app.toast = null), action ? 12_000 : 6000);
 }
 
-export async function setFavorite(item: Item, on: boolean) {
-  await invoke("set_favorite", { id: item.id, on });
-  replace({ ...item, favorite: on });
+export const setFavorite = (item: Item, on: boolean) => setFavorites([item.id], on);
+export async function setFavorites(ids: number[], favorite: boolean) {
+  for (const id of ids) await invoke("set_favorite", { id, on: favorite });
+  const set = new Set(ids);
+  app.items = app.items.map((i) => (set.has(i.id) ? { ...i, favorite } : i));
+}
+
+/** Remembers the trim handles, so a half-finished trim is still there later. */
+export async function setTrim(id: number, trim_start: number, trim_end: number) {
+  app.items = app.items.map((i) => (i.id === id ? { ...i, trim_start, trim_end } : i));
+  await invoke("set_trim", { id, start: trim_start, end: trim_end });
+}
+
+const MONTH = 30 * 86_400;
+/** Plays a random old favorite. "Next" goes on to another one. */
+export function surprise() {
+  const all = app.items.filter((i) => i.favorite && i.kind === "video" && i.status === 1);
+  const old = all.filter((i) => i.taken < Date.now() / 1000 - MONTH);
+  const ids = (old.length ? old : all).map((i) => i.id);
+  if (!ids.length) return toast(t("surpriseNone"));
+  for (let i = ids.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+  }
+  app.viewer = { ids, id: ids[0], play: true };
 }
 
 export async function setReview(ids: number[], value: number) {

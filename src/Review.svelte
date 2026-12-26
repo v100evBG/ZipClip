@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { ArrowLeft, Check, Trash2, Undo2 } from "@lucide/svelte";
+  import { ArrowLeft, Check, FolderOpen, Trash2, Undo2 } from "@lucide/svelte";
+  import { invoke } from "@tauri-apps/api/core";
   import { app, setReview } from "./lib/app.svelte";
   import { binWithToast } from "./lib/bin";
   import * as f from "./lib/format";
@@ -8,7 +9,7 @@
   import Media from "./Media.svelte";
   import Thumb from "./Thumb.svelte";
 
-  let stage = $state<"pick" | "go" | "finish">("pick"), by = $state("byMonth"), kind = $state(""), source = $state("recordings");
+  let stage = $state<"pick" | "go" | "finish">("pick"), by = $state("byMonth"), kind = $state(""), source = $state("");
   let queue = $state<number[]>([]), pos = $state(0);
   let dx = $state(0), dragging = $state(false), leaving = $state(0), zoomed = $state(false), busy = $state(false);
   let from = 0;
@@ -18,6 +19,7 @@
   let marked = $derived(app.items.filter((i) => i.review === 2 && !i.favorite));
   const bytes = (list: Item[]) => f.size(list.reduce((s, i) => s + i.size, 0));
 
+  const group = (title: string, all: Item[]) => ({ title, all, left: all.filter((i) => !i.review) });
   let groups = $derived.by(() => {
     const name = by === "byMonth" ? f.month : by === "byGameTab" ? f.game : (i: Item) => t(f.sizeKey(i));
     const map = new Map<string, Item[]>();
@@ -26,10 +28,19 @@
       if (list) list.push(i);
       else map.set(name(i), [i]);
     }
-    const out = [...map].map(([title, all]) => ({ title, all, left: all.filter((i) => !i.review) }));
-    const left = pool.filter((i) => !i.review);
-    return out.length > 1 && left.length ? [...out, { title: t("allLeft"), all: left, left }] : out;
+    return [...map].map(([title, all]) => group(title, all));
   });
+  /** Months sit under their year. The other ways of grouping have just one section. */
+  let sections = $derived.by(() => {
+    if (by !== "byMonth") return [{ year: null, groups }];
+    const years = new Map<string, typeof groups>();
+    for (const g of groups) {
+      const y = String(new Date(g.all[0].taken * 1000).getFullYear());
+      years.set(y, [...(years.get(y) ?? []), g]);
+    }
+    return [...years].sort((a, b) => +b[0] - +a[0]).map(([y, groups]) => ({ year: group(y, groups.flatMap((g) => g.all)), groups }));
+  });
+  let everything = $derived(group("", pool));
   let item = $derived(app.items.find((i) => i.id === queue[pos]));
 
   async function begin(g: { all: Item[]; left: Item[] }) {
@@ -98,17 +109,23 @@
       <select bind:value={kind} aria-label={t("showOnly")}><option value="">{t("everything")}</option><option value="video">{t("videos")}</option><option value="image">{t("images")}</option></select>
       <select bind:value={source} aria-label={t("showOnly")}><option value="recordings">{t("sourceRec")}</option><option value="clips">{t("sourceClips")}</option><option value="">{t("sourceAll")}</option></select>
       {#each ["byMonth", "byGameTab", "bySizeTab"] as const as k (k)}<button class={["btn", { on: by === k }]} aria-pressed={by === k} onclick={() => (by = k)}>{t(k)}</button>{/each}
+      {#if everything.left.length && groups.length > 1}<button class="btn all" onclick={() => begin(everything)}>{t("reviewAll", { n: everything.left.length })}</button>{/if}
     </div>
     <div class="groups">
+      {#each sections as { year, groups } (year?.title)}
+        {#if year}
+          <div class="year"><h2>{year.title}</h2><span class="dim num">{year.left.length ? t("leftCount", { n: year.left.length, size: bytes(year.left) }) : t("allDone")}</span>
+            {#if year.left.length && groups.length > 1}<button class="btn plain" onclick={() => begin(year)}>{t("reviewYear", { y: year.title })}</button>{/if}</div>
+        {/if}
       {#each groups as g (g.title)}
         <button class="group" onclick={() => begin(g)}>
           <span class="pics">{#each g.all.slice(0, 3) as i (i.id)}<Thumb item={i} />{/each}</span>
           <span class="name"><strong>{g.title}</strong><span class="dim num">{g.left.length ? t("leftCount", { n: g.left.length, size: bytes(g.left) }) : t("allDone")}</span></span>
           <span class="go">{#if !g.left.length}<Check size={18} />{t("reviewAgain")}{/if}</span>
         </button>
-      {:else}
-        {#if app.loaded}<p class="dim">{t("emptyTitle")}</p>{/if}
       {/each}
+      {/each}
+      {#if app.loaded && !groups.length}<p class="dim">{t("emptyTitle")}</p>{/if}
     </div>
   </div>
 {:else if stage === "go"}
@@ -129,7 +146,7 @@
           </div>
         {/key}
       </div>
-      <p class="info"><b>{f.label(item)}</b><span class="dim num">{f.game(item)}, {f.day(item)} {item.time_label}, {f.size(item.size)}</span></p>
+      <p class="info"><button class="btn plain icon" aria-label={t("showInFolder")} title="{t('showInFolder')}: {item.path}" onclick={() => invoke("show_in_folder", { id: item!.id })}><FolderOpen size={18} /></button><b title={item.path}>{item.name}.{item.ext}</b><span class="dim num">{f.game(item)}, {f.day(item)} {item.time_label}, {f.size(item.size)}</span></p>
     {/if}
     <footer>
       <button class="btn danger big" onclick={() => decide(2)}><Trash2 size={20} />{t("del")}</button>
@@ -162,6 +179,11 @@
   .waiting { display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; border: 1px solid var(--bad); border-radius: 9px; background: var(--bad-soft); }
   .waiting .btn { margin-left: auto; }
   .groups { flex: 1; overflow-y: auto; padding: 2px 2px 20px; }
+  .all { margin-left: auto; }
+  .year { display: flex; align-items: center; gap: 12px; min-height: 36px; margin-top: 14px; padding: 0 10px; border-bottom: 1px solid var(--line); }
+  .year:first-child { margin-top: 0; }
+  .year h2 { font-size: 18px; }
+  .year .btn { margin-left: auto; }
   .group { width: 100%; display: grid; grid-template-columns: 236px minmax(0, 1fr) auto; gap: 18px; align-items: center; padding: 10px; border: 0; border-radius: 9px; background: none; text-align: left; }
   .group:hover { background: var(--side); }
   .pics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
@@ -177,7 +199,7 @@
   .tag { position: absolute; top: 22px; display: flex; gap: 8px; align-items: center; padding: 8px 18px; border-radius: 9px; font-size: 20px; font-weight: 700; pointer-events: none; }
   .tag.keep { left: 22px; background: var(--ok); color: var(--bg); }
   .tag.del { right: 22px; background: var(--bad); color: var(--on-bad); }
-  .info { display: flex; gap: 12px; justify-content: center; max-width: none; padding-bottom: 10px; }
+  .info { display: flex; gap: 8px; align-items: center; justify-content: center; max-width: none; padding-bottom: 10px; }
   .info b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .info span { flex: none; }
   .session footer { display: flex; justify-content: center; gap: 12px; margin-top: auto; }

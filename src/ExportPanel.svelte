@@ -1,10 +1,10 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import { CircleAlert, CircleCheck, Download, Link, Replace } from "@lucide/svelte";
+  import { CircleAlert, CircleCheck, ClipboardCopy, Download, Link, Replace } from "@lucide/svelte";
   import { app } from "./lib/app.svelte";
-  import { size } from "./lib/format";
+  import { label, size } from "./lib/format";
   import { exportError, t } from "./lib/i18n";
-  import { ask } from "./lib/job.svelte";
+  import { ask, begin } from "./lib/job.svelte";
   import SendBox from "./SendBox.svelte";
   import { DISCORD, type Item, type Options, type Summary } from "./lib/types";
 
@@ -22,7 +22,15 @@
   let trimmed = $derived(start > 0.05 || item.duration - end > 0.05);
   let options = $derived<Options>({ start, end, target_mb: target, exact: exact && trimmed, volume, mic, ...adv });
   let tag = $derived(target ? `${target} MB` : t(trimmed ? "sTrimmed" : "sCopy"));
+  const GIF_SECONDS = 30;
+  let width = $state(480);
+  const other = (format: "gif" | "mp3" | "ogg") => ask("save", { ...request(), summary: null, format, width }, label(item));
   const request = () => ({ item, options: $state.snapshot(options), trimmed, summary });
+
+  /** Straight to the clipboard, under the name a saved copy would get. */
+  function clipboard() {
+    if (ask("save", request(), shortName(tag))) begin(true);
+  }
 
   const heights = [2160, 1440, 1080, 720, 480];
   const rates = [120, 60, 30];
@@ -96,12 +104,23 @@
     </div>
   </details>
 
+  <div class="others">
+    <b>{t("saveAs")}</b>
+    <div class="line">
+      <button class="btn" disabled={end - start > GIF_SECONDS + 0.05} onclick={() => other("gif")}>GIF</button>
+      <select bind:value={width} aria-label={t("gifSize")} title={t("gifSize")}><option value={320}>320 px</option><option value={480}>480 px</option><option value={640}>640 px</option></select>
+      {#if item.audio_tracks}<button class="btn" title={t("soundOnly")} onclick={() => other("mp3")}>MP3</button><button class="btn" title={t("soundOnly")} onclick={() => other("ogg")}>OGG</button>{/if}
+    </div>
+    <p class="dim">{t(end - start > GIF_SECONDS + 0.05 ? "gifTooLong" : "saveAsNote", { n: GIF_SECONDS })}</p>
+  </div>
+
   </div>
 
   <div class="actions">
     <div class="two">
       <button class="btn primary big" disabled={!!problem} onclick={() => ask("save", request(), shortName(tag))}><Download size={18} />{t("saveCopy")}</button>
       <button class="btn big" disabled={!!problem} onclick={() => ask("link", request())}><Link size={18} />{t("getLink")}</button>
+      <button class="btn big all" disabled={!!problem} title={t("clipboardNote")} onclick={clipboard}><ClipboardCopy size={18} />{t("toClipboard")}</button>
     </div>
     <p class="dim small">{t("linkNote")}</p>
     {#if !item.favorite && !summary?.untouched}<div class="apart"><button class="btn plain" disabled={!!problem} onclick={() => ask("replace", request())}><Replace size={16} />{t("saveReplace")}</button></div>{/if}
@@ -132,9 +151,14 @@
   .sound { display: grid; gap: 4px; }
   .adv { display: grid; gap: 9px; padding-top: 10px; }
   .adv label { display: grid; gap: 3px; font-size: 13px; }
+  .others { display: grid; gap: 6px; padding-top: 4px; }
+  .others .line { display: flex; flex-wrap: wrap; gap: 6px; }
+  .others p { font-size: 13px; }
   .actions { display: grid; gap: 7px; padding: 12px 8px 0 2px; border-top: 1px solid var(--line); }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .two .btn { padding: 0 6px; font-size: 14px; }
+  .all { grid-column: 1 / -1; }
   .apart { border-top: 1px solid var(--line); padding-top: 5px; display: grid; }
   .small { font-size: 13px; }
+  @media (max-height: 680px) { .small { display: none; } }
 </style>

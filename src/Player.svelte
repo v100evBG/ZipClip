@@ -11,7 +11,7 @@
   import Zoom from "./Zoom.svelte";
 
   // The parent recreates this component for each file ({#key}), so the item never changes here.
-  let { item, autoplay = false, muted = false, loop = false, zoomed = $bindable(false), time = $bindable(0), range, gain = 1, mic = 1, arrows = false }: {
+  let { item, autoplay = false, muted = false, loop = false, zoomed = $bindable(false), time = $bindable(0), range, gain = 1, mic = 1, arrows = false, mini = false }: {
     item: Item; autoplay?: boolean; muted?: boolean; loop?: boolean; zoomed?: boolean; time?: number;
     /** While trimming, playback stays inside this part and the trim timeline replaces the slider, except in full screen. */
     range?: { start: number; end: number };
@@ -20,6 +20,8 @@
     mic?: number;
     /** Lets the arrow, Home, End and number keys move through the video. In full screen they always do. */
     arrows?: boolean;
+    /** Fewer buttons, for small places. Full screen always has them all. */
+    mini?: boolean;
   } = $props();
 
   let video: HTMLVideoElement, box: HTMLDivElement;
@@ -32,7 +34,7 @@
     if (converted || failed) return;
     if (item.status === 2) { failed = true; return; }
     converting = true;
-    converted = new ConvertedSource(video, item.id, item.duration, video.currentTime, () => { failed = true; converting = false; });
+    converted = new ConvertedSource(video, item.id, item.duration, video.currentTime || range?.start || 0, () => { failed = true; converting = false; });
     if (autoplay) video.play().catch(() => {});
   }
 
@@ -96,6 +98,8 @@
   function metadata() {
     if (!converted && !video.videoWidth) return convert();
     if (Number.isFinite(video.duration)) duration = video.duration;
+    // A remembered trim plays from its start.
+    if (!converted && range?.start && !video.currentTime) seek(range.start);
   }
   function trouble() {
     if (!video.getAttribute("src")) return;
@@ -152,6 +156,7 @@
   // Full screen hides the trim timeline, so there the slider covers just the part being kept.
   let from = $derived(stage.full && range ? range.start : 0);
   let to = $derived(stage.full && range ? range.end : duration);
+  let small = $derived(mini && !stage.full);
   let hidden = $derived(stage.full && stage.idle && !paused);
   let slider = $state<HTMLInputElement>(), hover = $state<{ x: number; time: number } | null>(null);
   function point(e: PointerEvent) {
@@ -162,7 +167,7 @@
 
   /** Says briefly what a key or button just did. */
   let hint = $state(""), hintTimer = 0;
-  function say(text: string) {
+  export function say(text: string) {
     hint = text;
     clearTimeout(hintTimer);
     hintTimer = window.setTimeout(() => (hint = ""), 900);
@@ -261,10 +266,10 @@
     <button onclick={toggle} disabled={failed} aria-label={t(paused ? "play" : "pause")} title="{t(paused ? 'play' : 'pause')} (Space)">
       {#if paused}<Play size={19} fill="currentColor" />{:else}<Pause size={19} fill="currentColor" />{/if}
     </button>
-    {#each moves as [name, letter, Icon, run, kind] (name)}
+    {#if !small}{#each moves as [name, letter, Icon, run, kind] (name)}
       <button class={kind} disabled={failed} aria-label={t(name)} title="{t(name)} ({letter}). {t('holdSkip')}" onpointerdown={(e) => hold(e, run)} onpointerup={release} onpointerleave={release} onpointercancel={release}
         onclick={(e) => { if (!e.detail) run(); }}><Icon size={19} fill="currentColor" /></button>
-    {/each}
+    {/each}{/if}
     <span class="num">{clock(time - from)}</span>
     {#if range && !stage.full}<span class="gap"></span>{:else}
       <div class="seek">
@@ -272,16 +277,16 @@
           oninput={(e) => seek(from + +e.currentTarget.value)} onpointermove={point} onpointerleave={() => (hover = null)} onpointerup={(e) => e.currentTarget.blur()} />
         {#if hover}<b class="num" style:left="{hover.x}px">{clock(hover.time)}</b>{/if}
       </div>
-      <span class="num total">{clock(to - from)}</span>
+      {#if !small}<span class="num total">{clock(to - from)}</span>{/if}
     {/if}
-    <select value={playback.rate} disabled={failed} aria-label={t("speed")} title="{t('speed')} (< >)" onchange={(e) => { speed(+e.currentTarget.value); e.currentTarget.blur(); }}>
+    {#if !small}<select value={playback.rate} disabled={failed} aria-label={t("speed")} title="{t('speed')} (< >)" onchange={(e) => { speed(+e.currentTarget.value); e.currentTarget.blur(); }}>
       {#each SPEEDS as rate (rate)}<option value={rate}>{speedName(rate)}</option>{/each}
-    </select>
+    </select>{/if}
     <button onclick={mute} aria-label={t(quiet ? "unmute" : "mute")} title="{t(quiet ? 'unmute' : 'mute')} (M)">
       {#if quiet || !playback.volume}<VolumeX size={19} />{:else}<Volume2 size={19} />{/if}
     </button>
-    <input class="volume" type="range" min="0" max="1" step="0.05" value={quiet ? 0 : playback.volume} style:--at="{quiet ? 0 : playback.volume * 100}%" aria-label={t("volume")} title={t("volume")}
-      oninput={(e) => volume(+e.currentTarget.value)} onpointerup={(e) => e.currentTarget.blur()} />
+    {#if !small}<input class="volume" type="range" min="0" max="1" step="0.05" value={quiet ? 0 : playback.volume} style:--at="{quiet ? 0 : playback.volume * 100}%" aria-label={t("volume")} title={t("volume")}
+      oninput={(e) => volume(+e.currentTarget.value)} onpointerup={(e) => e.currentTarget.blur()} />{/if}
     <button onclick={() => toggleFull(box)} aria-label={t(stage.full ? "exitFull" : "fullscreen")} title="{t(stage.full ? 'exitFull' : 'fullscreen')} (F)">{#if stage.full}<Minimize size={18} />{:else}<Maximize size={18} />{/if}</button>
   </div>
 </div>
@@ -310,21 +315,18 @@
   .volume { flex: none; width: 84px; }
   .gap { flex: 1; }
   @container (max-width: 560px) { .volume { display: none; } }
-  /* The slider gets a row of its own when there is little room, and in full screen. */
   @container (max-width: 430px) {
-    .controls { flex-wrap: wrap; gap: 2px; padding: 4px 6px; }
+    .controls { gap: 2px; padding: 4px 6px; }
     .controls button { width: 33px; }
-    .seek { order: -1; flex: 1 0 100%; }
-    .total { margin-right: auto; }
-    .total::before { content: "/ "; }
+    .seek { margin: 0 4px; }
   }
   @container (max-width: 345px) { .controls button { width: 28px; } }
-  @container (max-width: 300px) { .controls .skip, .controls .frame, .total { display: none; } .controls select { margin-left: auto; } }
   .full { height: 100%; border-radius: 0; background: #000; }
   .full .screen { grid-row: 1 / -1; grid-column: 1; }
   .full .controls { grid-row: 2; grid-column: 1; z-index: 1; flex-wrap: wrap; padding: 44px 24px 16px; background: linear-gradient(transparent, rgb(0 0 0 / 0.82)); transition: opacity 200ms ease-out; }
   .full .controls button { width: 44px; height: 44px; }
   .full .controls span, .full select { font-size: 15px; }
+  /* The slider gets a row of its own. */
   .full .seek { order: -1; flex: 1 0 100%; }
   .full .total { margin-right: auto; }
   .full .total::before { content: "/ "; }

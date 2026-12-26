@@ -522,6 +522,42 @@ pub fn make_clip(tools: &Tools, item: &Item, o: &Options, job: &Job, out: &Path,
     }
 }
 
+/// Longer ones get huge and take a lot of memory to make.
+pub const GIF_SECONDS: f64 = 30.0;
+
+/// Makes a GIF, or a file with just the sound (mp3 or ogg).
+pub fn make_other(tools: &Tools, item: &Item, o: &Options, format: &str, width: i64, job: &Job, out: &Path, progress: &dyn Fn(f64)) -> Result<(), String> {
+    let p = plan(item, &Options { target_mb: None, audio: if o.audio == "none" { "auto".into() } else { o.audio.clone() }, ..o.clone() })?;
+    let mut c = tools.ffmpeg();
+    c.args(["-ss", &format!("{:.4}", p.start), "-t", &format!("{:.4}", p.length), "-i"]).arg(&item.path);
+    if format == "gif" {
+        if p.length > GIF_SECONDS + 0.05 {
+            return Err("gif-too-long".into());
+        }
+        let width = width.clamp(160, 960);
+        let tone = if item.hdr { format!(",{TONEMAP}") } else { String::new() };
+        // A GIF only has 256 colours, so they are picked from this very clip.
+        c.args(["-filter_complex", &format!("[0:v:0]fps=15,scale='min({width},iw)':-2:flags=lanczos{tone},split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4")]);
+        c.args(["-loop", "0", "-f", "gif"]);
+    } else {
+        let tracks: Vec<i64> = match p.audio {
+            _ if item.audio_tracks == 0 => return Err("no-sound".into()),
+            Audio::Track(i) => vec![i],
+            _ => (0..item.audio_tracks).collect(),
+        };
+        let each: String = tracks.iter().map(|&i| format!("[0:a:{i}]volume={:.3}[t{i}];", p.levels[i.min(1) as usize])).collect();
+        let inputs: String = tracks.iter().map(|i| format!("[t{i}]")).collect();
+        c.args(["-filter_complex", &format!("{each}{inputs}amix=inputs={}:normalize=0:duration=longest,alimiter=limit=0.97:level=false[a]", tracks.len())]);
+        c.args(["-map", "[a]", "-ac", "2"]);
+        c.args(if format == "ogg" { ["-c:a", "libvorbis", "-q:a", "6", "-f", "ogg"] } else { ["-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3"] });
+    }
+    let made = job.run(c.arg("-y").arg(out), p.length, progress);
+    if made.is_err() {
+        let _ = std::fs::remove_file(out);
+    }
+    made
+}
+
 /// A free name in `folder`: "name.mp4", then "name (2).mp4".
 pub fn free_name(folder: &Path, stem: &str, ext: &str) -> PathBuf {
     (1..)
