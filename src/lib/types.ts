@@ -10,4 +10,13 @@ export interface Item {
   thumb: string | null;
 }
 export interface Settings { folder: string | null; lang: "en" | "bg"; theme: "system" | "light" | "dark"; accent: string | null }
-export type View = "library" | "review" | "space" | "settings";
+export type View = "library" | "review" | "space" | "links" | "settings";
+
+export interface Link { id: number; name: string; url: string; size: number; expires: number; date_label: string }
+export interface Options {
+  start: number; end: number; target_mb: number | null; exact: boolean; volume: number;
+  audio: "auto" | "mix" | "separate" | "game" | "mic" | "none"; codec: "auto" | "h264" | "hevc" | "av1";
+  height: number; fps: number; quality: "high" | "normal" | "low";
+}
+export interface Summary { quality: "lossless" | "good" | "soft" | "poor"; height: number; fps: number; bytes: number; untouched: boolean }
+export interface Done { name: string; path: string | null; size: number; url: string | null; original_kept: boolean }

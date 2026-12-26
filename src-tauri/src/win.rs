@@ -107,3 +107,30 @@ pub fn show_in_folder(path: &Path) -> Result<(), String> {
         .map(|_| ())
         .map_err(|e| e.to_string())
 }
+
+pub fn copy_text(text: &str) -> Result<(), String> {
+    use windows::Win32::Foundation::{GlobalFree, HANDLE};
+    use windows::Win32::System::DataExchange::*;
+    use windows::Win32::System::Memory::*;
+    const CF_UNICODETEXT: u32 = 13;
+    let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    // Safety: the block is sized for `wide`, and Windows owns it once SetClipboardData succeeds.
+    unsafe {
+        // Another program may hold the clipboard for a moment.
+        let open = (0..10).any(|_| OpenClipboard(None).is_ok() || { std::thread::sleep(std::time::Duration::from_millis(30)); false });
+        if !open {
+            return Err("clipboard busy".into());
+        }
+        let result = (|| {
+            EmptyClipboard()?;
+            let block = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2)?;
+            std::ptr::copy_nonoverlapping(wide.as_ptr(), GlobalLock(block) as *mut u16, wide.len());
+            let _ = GlobalUnlock(block);
+            SetClipboardData(CF_UNICODETEXT, Some(HANDLE(block.0))).inspect_err(|_| {
+                let _ = GlobalFree(Some(block));
+            })
+        })();
+        let _ = CloseClipboard();
+        result.map(|_| ()).map_err(|e| e.message())
+    }
+}

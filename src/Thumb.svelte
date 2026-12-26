@@ -10,7 +10,7 @@
 
 <span class="thumb">
   {#if item.thumb}
-    <img src={src(item.thumb)} alt="" loading="lazy" decoding="async" draggable="false" />
+    <img src={src(item.thumb, item)} alt="" loading="lazy" decoding="async" draggable="false" />
   {:else if item.status === 2}
     <span class="bad"><CircleAlert size={18} />{t("unreadable")}</span>
   {:else if item.kind === "image"}<Image size={22} />{:else}<Film size={22} />{/if}

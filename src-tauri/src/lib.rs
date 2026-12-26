@@ -1,15 +1,18 @@
+mod export;
 mod jxr;
 mod library;
 mod media;
+mod share;
 mod win;
 
-use library::{Flag, Item, Library};
+use export::{Job, Options, Summary};
+use library::{Flag, Item, Library, Link};
 use media::{Preview, Tools};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tauri::ipc::Response;
-use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow};
 
 type Res<T> = Result<T, String>;
 
@@ -35,6 +38,11 @@ struct App {
     settings: Mutex<Settings>,
     library: Library,
     preview: Mutex<Option<(u32, Arc<Preview>)>>,
+    /// Where new clips are saved: Videos\\ZipClip, one folder per game.
+    made: PathBuf,
+    job: Mutex<Option<Arc<Job>>>,
+    /// The last file made, so sharing right after saving doesn't convert twice.
+    last_made: Mutex<Option<(i64, String, PathBuf)>>,
 }
 
 impl App {
@@ -91,12 +99,18 @@ fn allow_folder(app: &AppHandle, folder: &str) -> Res<()> {
 
 #[tauri::command(async)]
 fn list_items(state: State<App>) -> Res<Vec<Item>> {
-    state.library.list(&state.folder()?)
+    state.library.list(&state.folder()?, &state.made.to_string_lossy())
 }
 
 #[tauri::command(async)]
 fn rescan(app: AppHandle, state: State<App>) -> Res<bool> {
-    state.library.rescan(&app, &state.folder()?)
+    let folder = state.folder()?;
+    let changed = state.library.rescan(&app, &folder)?;
+    // Skip the second scan when ZipClip's folder is already inside the chosen one.
+    if state.made.is_dir() && !state.made.starts_with(&folder) {
+        return Ok(state.library.rescan(&app, &state.made.to_string_lossy())? || changed);
+    }
+    Ok(changed)
 }
 
 #[tauri::command(async)]
@@ -135,9 +149,12 @@ fn open_recycle_bin() -> Res<()> {
 /// Path of a picture the page can show. HDR formats are converted once and cached.
 #[tauri::command(async)]
 fn viewable_image(state: State<App>, id: i64) -> Res<String> {
-    let item = state.library.get(id)?;
+    viewable(&state, &state.library.get(id)?)
+}
+
+fn viewable(state: &App, item: &Item) -> Res<String> {
     if !matches!(item.ext.as_str(), "jxr" | "wdp" | "exr") {
-        return Ok(item.path);
+        return Ok(item.path.clone());
     }
     let out = state.library.cache.join(format!("{}-{}-full.jpg", item.id, item.size));
     if !out.exists() {
@@ -182,6 +199,192 @@ fn preview_stop(state: State<App>, session: u32) {
     }
 }
 
+/// One small picture for the trim timeline.
+#[tauri::command(async)]
+fn strip_frame(state: State<App>, id: i64, at: f64) -> Res<Response> {
+    let item = state.library.get(id)?;
+    media::strip_frame(&state.library.tools, Path::new(&item.path), at, item.hdr).map(Response::new)
+}
+
+/// What the current choices will produce.
+#[tauri::command(async)]
+fn plan_export(state: State<App>, id: i64, options: Options) -> Res<Summary> {
+    export::plan(&state.library.get(id)?, &options).map(|p| p.summary)
+}
+
+#[derive(Serialize, Clone)]
+struct Progress {
+    phase: &'static str,
+    done: f64,
+}
+
+#[derive(Serialize)]
+struct Done {
+    name: String,
+    path: Option<String>,
+    size: u64,
+    url: Option<String>,
+    /// Set when the original could not be moved to the Recycle Bin, so both files exist.
+    original_kept: bool,
+}
+
+fn reporter(app: &AppHandle, phase: &'static str) -> impl Fn(f64) + Sync {
+    let (app, last) = (app.clone(), Mutex::new(-1.0));
+    move |done: f64| {
+        let mut last = last.lock().unwrap();
+        if (done - *last).abs() >= 0.005 {
+            *last = done;
+            let _ = app.emit("job", Progress { phase, done });
+        }
+    }
+}
+
+/// Runs one job at a time and lets `cancel_job` stop it.
+fn with_job<T>(state: &App, work: impl FnOnce(&Job) -> Res<T>) -> Res<T> {
+    let job = Arc::new(Job::default());
+    {
+        let mut current = state.job.lock().unwrap();
+        if current.is_some() {
+            return Err("busy".into());
+        }
+        *current = Some(job.clone());
+    }
+    let result = work(&job);
+    *state.job.lock().unwrap() = None;
+    result
+}
+
+fn game_folder(state: &App, item: &Item) -> PathBuf {
+    if item.game.is_empty() { state.made.clone() } else { state.made.join(&item.game) }
+}
+
+/// Saves a new clip. With `replace`, the original goes to the Recycle Bin once the new file is checked.
+#[tauri::command(async)]
+fn export_clip(app: AppHandle, window: WebviewWindow, state: State<App>, id: i64, options: Options, suffix: String, replace: bool) -> Res<Done> {
+    let item = state.library.get(id)?;
+    if replace && item.favorite {
+        return Err("favorite".into());
+    }
+    export::plan(&item, &options)?;
+    let source = Path::new(&item.path);
+    let folder = if replace { source.parent().unwrap_or(source).to_path_buf() } else { game_folder(&state, &item) };
+    let temp = export::temp_file(&folder, "mp4")?;
+    with_job(&state, |job| export::make_clip(&state.library.tools, &item, &options, job, &temp, &reporter(&app, "convert")))?;
+    let stem = format!("{} {}", item.name, suffix.replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], ""));
+    if replace {
+        // Keep the original's date so the new clip stays in the same place in the library.
+        if let Ok(t) = std::fs::metadata(source).and_then(|m| m.modified()) {
+            let _ = std::fs::File::options().write(true).open(&temp).and_then(|f| f.set_modified(t));
+        }
+    }
+    // The new clip is safely in place before the original goes anywhere.
+    let mut path = export::finish(&temp, &folder, stem.trim(), "mp4")?;
+    let mut original_kept = false;
+    if replace {
+        state.stop_preview();
+        let owner = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+        original_kept = !state.library.recycle(owner, &[id]).is_ok_and(|gone| gone.contains(&id));
+        let original_name = folder.join(format!("{}.mp4", item.name));
+        if !original_kept && win::rename_no_replace(&path, &original_name).is_ok() {
+            path = original_name;
+        }
+    }
+    if !replace {
+        *state.last_made.lock().unwrap() = Some((id, format!("{options:?}"), path.clone()));
+    }
+    done(path, None, original_kept)
+}
+
+fn done(path: PathBuf, url: Option<String>, original_kept: bool) -> Res<Done> {
+    Ok(Done {
+        name: path.file_name().unwrap_or_default().to_string_lossy().into(),
+        size: std::fs::metadata(&path).map_err(|e| e.to_string())?.len(),
+        path: Some(path.to_string_lossy().into()),
+        url,
+        original_kept,
+    })
+}
+
+/// Uploads a clip or picture to filebin.net and returns the link.
+#[tauri::command(async)]
+fn share_item(app: AppHandle, state: State<App>, id: i64, options: Options) -> Res<Done> {
+    let item = state.library.get(id)?;
+    let source = PathBuf::from(&item.path);
+    let work = state.library.cache.with_file_name("work");
+    let mut temp = None;
+    let (file, ext) = if item.kind == "image" {
+        // Few programs open HDR screenshots, so people get a normal picture.
+        if matches!(item.ext.as_str(), "jxr" | "wdp" | "exr") { (PathBuf::from(viewable(&state, &item)?), "jpg".to_string()) } else { (source, item.ext.clone()) }
+    } else {
+        let plan = export::plan(&item, &options)?;
+        let key = format!("{options:?}");
+        let ready = state.last_made.lock().unwrap().as_ref().filter(|(i, k, p)| *i == id && *k == key && p.exists()).map(|m| m.2.clone());
+        if plan.summary.untouched {
+            (source, item.ext.clone())
+        } else if let Some(p) = ready {
+            (p, "mp4".into())
+        } else {
+            let out = export::temp_file(&work, "mp4")?;
+            with_job(&state, |job| export::make_clip(&state.library.tools, &item, &options, job, &out, &reporter(&app, "convert")))?;
+            temp = Some(out.clone());
+            (out, "mp4".into())
+        }
+    };
+    let name = format!("{}.{ext}", item.name);
+    let size = std::fs::metadata(&file).map_err(|e| e.to_string())?.len();
+    let sent = with_job(&state, |job| share::upload(&file, &name, job, &reporter(&app, "upload")));
+    if let Some(t) = temp {
+        let _ = std::fs::remove_file(t);
+    }
+    let sent = sent?;
+    state.library.add_link(&sent, &name, size as i64)?;
+    Ok(Done { name, path: None, size, url: Some(sent.url), original_kept: false })
+}
+
+#[tauri::command]
+fn cancel_job(state: State<App>) {
+    if let Some(job) = state.job.lock().unwrap().as_ref() {
+        job.cancel();
+    }
+}
+
+/// Saves the frame at `at` as a PNG, or an HDR screenshot as a normal JPEG.
+#[tauri::command(async)]
+fn save_picture(state: State<App>, id: i64, at: f64, suffix: String) -> Res<Done> {
+    let item = state.library.get(id)?;
+    let folder = game_folder(&state, &item);
+    let ext = if item.kind == "image" { "jpg" } else { "png" };
+    let temp = export::temp_file(&folder, ext)?;
+    if item.kind == "image" {
+        media::image_to_jpeg(&state.library.tools, Path::new(&item.path), 16_384, &temp)?;
+    } else {
+        export::save_frame(&state.library.tools, &item, at, &temp)?;
+    }
+    done(export::finish(&temp, &folder, &format!("{} {suffix}", item.name), ext)?, None, false)
+}
+
+#[tauri::command(async)]
+fn copy_text(text: String) -> Res<()> {
+    win::copy_text(&text)
+}
+
+#[tauri::command(async)]
+fn list_links(state: State<App>) -> Res<Vec<Link>> {
+    state.library.links()
+}
+
+#[tauri::command(async)]
+fn delete_link(state: State<App>, id: i64) -> Res<()> {
+    state.library.delete_link(id)
+}
+
+/// Opens Explorer with a file ZipClip made selected.
+#[tauri::command(async)]
+fn show_made(state: State<App>, path: PathBuf) -> Res<()> {
+    let known = state.folder().is_ok_and(|f| path.starts_with(f)) || path.starts_with(&state.made);
+    if known { win::show_in_folder(&path) } else { Err("unknown file".into()) }
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -191,6 +394,7 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_drag::init())
         .setup(|app| {
             let mut data = app.path().app_local_data_dir()?;
             // Test builds can use a throwaway profile, so they never touch the real library.
@@ -199,6 +403,13 @@ pub fn run() {
             }
             let cache = data.join("thumbs");
             std::fs::create_dir_all(&cache)?;
+            // Left over if the app was closed in the middle of an upload.
+            let _ = std::fs::remove_dir_all(data.join("work"));
+            let mut made = app.path().video_dir().unwrap_or_else(|_| data.clone()).join("ZipClip");
+            if cfg!(debug_assertions) && std::env::var_os("ZIPCLIP_DATA").is_some() {
+                made = data.join("made");
+            }
+            app.asset_protocol_scope().allow_directory(&made, true)?;
             let settings_path = data.join("settings.json");
             let settings: Settings =
                 std::fs::read(&settings_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
@@ -208,18 +419,32 @@ pub fn run() {
             }
             let tools = Tools::new(app.path().resource_dir()?.join("ffmpeg"));
             let library = Library::open(&data.join("library.db"), cache, tools)?;
-            app.manage(App { settings_path, settings: Mutex::new(settings), library, preview: Mutex::new(None) });
+            app.manage(App {
+                settings_path,
+                settings: Mutex::new(settings),
+                library,
+                preview: Mutex::new(None),
+                made,
+                job: Mutex::new(None),
+                last_made: Mutex::new(None),
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             startup, windows_accent, save_settings, list_items, rescan, set_favorite, set_review, rename_item,
-            recycle_items, show_in_folder, open_recycle_bin, viewable_image, preview_start, preview_read, preview_stop
+            recycle_items, show_in_folder, open_recycle_bin, viewable_image, preview_start, preview_read, preview_stop,
+            strip_frame, plan_export, export_clip, share_item, cancel_job, save_picture, list_links, delete_link, show_made, copy_text
         ])
         .build(tauri::generate_context!())
         .expect("the app could not start")
         .run(|app, event| {
             if let RunEvent::Exit = event {
-                app.state::<App>().stop_preview();
+                let state = app.state::<App>();
+                state.stop_preview();
+                let job = state.job.lock().unwrap().clone();
+                if let Some(job) = job {
+                    job.cancel();
+                }
             }
         });
 }

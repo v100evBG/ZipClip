@@ -17,6 +17,7 @@ const IMAGE: &[&str] = &["png", "jpg", "jpeg", "jxr", "wdp", "exr"];
 const WORKERS: usize = 3;
 
 #[derive(Serialize, Clone)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub struct Item {
     pub id: i64,
     pub path: String,
@@ -41,6 +42,17 @@ pub struct Item {
     /// 0 waiting, 1 ready, 2 unreadable, 3 being read
     pub status: i64,
     pub thumb: Option<String>,
+}
+
+/// An upload that hasn't expired yet.
+#[derive(Serialize, Clone)]
+pub struct Link {
+    pub id: i64,
+    pub name: String,
+    pub url: String,
+    pub size: i64,
+    pub expires: i64,
+    pub date_label: String,
 }
 
 struct Inner {
@@ -118,6 +130,9 @@ fn walk(root: &Path) -> (Vec<Found>, bool) {
             continue;
         }
         let path = entry.path();
+        if entry.file_name().to_string_lossy().starts_with(crate::export::TEMP_PREFIX) {
+            continue;
+        }
         let ext = lower_ext(path);
         let kind = if VIDEO.contains(&ext.as_str()) {
             "video"
@@ -168,6 +183,9 @@ impl Library {
                     fps REAL NOT NULL DEFAULT 0, codec TEXT NOT NULL DEFAULT '', hdr INTEGER NOT NULL DEFAULT 0,
                     audio_tracks INTEGER NOT NULL DEFAULT 0, favorite INTEGER NOT NULL DEFAULT 0,
                     review INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0, thumb TEXT);
+                 CREATE TABLE IF NOT EXISTS links(
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, bin TEXT NOT NULL, name TEXT NOT NULL, url TEXT NOT NULL,
+                    size INTEGER NOT NULL, expires INTEGER NOT NULL);
                  UPDATE items SET status=0 WHERE status=3;",
             )?;
             Ok(db)
@@ -176,14 +194,54 @@ impl Library {
         Ok(Self { inner: Arc::new(Mutex::new(Inner { db, workers: 0 })), tools, cache })
     }
 
-    pub fn list(&self, root: &str) -> Result<Vec<Item>, String> {
+    /// Files under the recordings folder plus the ones ZipClip made.
+    pub fn list(&self, root: &str, made: &str) -> Result<Vec<Item>, String> {
         let inner = self.inner.lock().unwrap();
         let run = || -> rusqlite::Result<Vec<Item>> {
-            let mut q = inner.db.prepare_cached("SELECT * FROM items WHERE root=? ORDER BY taken DESC, id DESC")?;
-            let rows = q.query_map([root], to_item)?.collect();
+            let mut q = inner.db.prepare_cached("SELECT * FROM items WHERE root IN (?,?) ORDER BY taken DESC, id DESC")?;
+            let rows = q.query_map([root, made], to_item)?.collect();
             rows
         };
         run().map_err(|e| e.to_string())
+    }
+
+    pub fn add_link(&self, up: &crate::share::Uploaded, name: &str, size: i64) -> Result<(), String> {
+        let inner = self.inner.lock().unwrap();
+        inner
+            .db
+            .execute(
+                "INSERT INTO links(bin,name,url,size,expires) VALUES(?,?,?,?,?)",
+                params![up.bin, name, up.url, size, up.expires],
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn links(&self) -> Result<Vec<Link>, String> {
+        let inner = self.inner.lock().unwrap();
+        let run = || -> rusqlite::Result<Vec<Link>> {
+            inner.db.execute("DELETE FROM links WHERE expires < ?", [chrono::Utc::now().timestamp()])?;
+            let mut q = inner.db.prepare_cached("SELECT id,name,url,size,expires FROM links ORDER BY id DESC")?;
+            let rows = q
+                .query_map([], |r| {
+                    let expires = r.get(4)?;
+                    Ok(Link { id: r.get(0)?, name: r.get(1)?, url: r.get(2)?, size: r.get(3)?, expires, date_label: win::date_time_labels(expires).0 })
+                })?
+                .collect();
+            rows
+        };
+        run().map_err(|e| e.to_string())
+    }
+
+    /// Deletes the upload from the service first, and forgets it only when that worked.
+    pub fn delete_link(&self, id: i64) -> Result<(), String> {
+        let bin: String = {
+            let inner = self.inner.lock().unwrap();
+            inner.db.query_row("SELECT bin FROM links WHERE id=?", [id], |r| r.get(0)).map_err(|e| e.to_string())?
+        };
+        crate::share::delete(&bin)?;
+        let inner = self.inner.lock().unwrap();
+        inner.db.execute("DELETE FROM links WHERE id=?", [id]).map(|_| ()).map_err(|e| e.to_string())
     }
 
     pub fn get(&self, id: i64) -> Result<Item, String> {
@@ -441,7 +499,7 @@ mod tests {
     fn favourite_survives_a_rename_made_outside_the_app() {
         let lib = library();
         sync(&lib, vec![found("a.mp4", 10), found("b.mp4", 20)], true);
-        let id = lib.list("R").unwrap().iter().find(|i| i.path == "a.mp4").unwrap().id;
+        let id = lib.list("R", "").unwrap().iter().find(|i| i.path == "a.mp4").unwrap().id;
         lib.set_flag(&[id], Flag::Favorite, 1).unwrap();
         sync(&lib, vec![found("renamed.mp4", 10), found("b.mp4", 20)], true);
         let item = lib.get(id).unwrap();
@@ -453,8 +511,8 @@ mod tests {
         let lib = library();
         sync(&lib, vec![found("a.mp4", 10)], true);
         sync(&lib, vec![], false);
-        assert_eq!(lib.list("R").unwrap().len(), 1);
+        assert_eq!(lib.list("R", "").unwrap().len(), 1);
         sync(&lib, vec![], true);
-        assert_eq!(lib.list("R").unwrap().len(), 0);
+        assert_eq!(lib.list("R", "").unwrap().len(), 0);
     }
 }

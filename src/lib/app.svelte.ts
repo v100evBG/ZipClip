@@ -1,7 +1,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { applyTheme } from "./theme";
-import type { Item, Settings, View } from "./types";
+import type { Item, Link, Settings, View } from "./types";
 
 export const app = $state({
   ready: false,
@@ -12,6 +12,7 @@ export const app = $state({
   items: [] as Item[],
   loaded: false,
   missing: false,
+  links: [] as Link[],
   view: "library" as View,
   /** Files the open viewer steps through, and which one is showing. */
   viewer: null as { ids: number[]; id: number } | null,
@@ -39,10 +40,16 @@ export async function saveSettings(change: Partial<Settings>) {
   }
 }
 
-let refreshing = false;
-export async function refresh() {
-  if (refreshing || !app.settings.folder) return;
-  refreshing = true;
+let refreshing: Promise<void> | null = null;
+/** Looks for new files. With `sure`, a look that began earlier doesn't count, because it may have missed a file. */
+export async function refresh(sure = false) {
+  if (refreshing && !sure) return;
+  while (refreshing) await refreshing;
+  if (!app.settings.folder) return;
+  refreshing = look();
+  await refreshing;
+}
+async function look() {
   try {
     if (!app.loaded) app.items = await invoke<Item[]>("list_items");
     const changed = await invoke<boolean>("rescan");
@@ -52,7 +59,7 @@ export async function refresh() {
     app.missing = true;
   } finally {
     app.loaded = true;
-    refreshing = false;
+    refreshing = null;
   }
 }
 
@@ -66,6 +73,7 @@ export async function start() {
   systemDark.addEventListener("change", paint);
   await listen<Item>("item", ({ payload }) => replace(payload));
   app.ready = true;
+  loadLinks();
   addEventListener("focus", async () => {
     app.windowsAccent = (await invoke<string | null>("windows_accent")) ?? app.windowsAccent;
     paint();
@@ -80,7 +88,13 @@ export function replace(item: Item) {
   if (i >= 0) app.items[i] = item;
 }
 
-export const src = (path: string) => convertFileSrc(path);
+export async function loadLinks() {
+  app.links = await invoke<Link[]>("list_links");
+  if (!app.links.length && app.view === "links") app.view = "library";
+}
+
+/** The version makes the player fetch a file again when another one has taken its name. */
+export const src = (path: string, { id, size }: Item) => `${convertFileSrc(path)}?v=${id}-${size}`;
 
 let toastTimer = 0;
 export function toast(text: string, action?: { label: string; run: () => void }) {

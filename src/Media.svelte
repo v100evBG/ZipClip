@@ -16,7 +16,7 @@
   <div class="pic">
     {#await invoke<string>("viewable_image", { id: item.id })}<p class="msg">{t("converting")}</p>{:then path}
       {#if failed}<p class="msg">{t("imageFailed")}</p>
-      {:else}<Zoom bind:zoomed><img src={src(path)} alt={item.name} draggable="false" onerror={() => (failed = true)} /></Zoom>{/if}
+      {:else}<Zoom bind:zoomed><img src={src(path, item)} alt={item.name} draggable="false" onerror={() => (failed = true)} /></Zoom>{/if}
     {:catch}<p class="msg">{t("imageFailed")}</p>{/await}
   </div>
 {/if}

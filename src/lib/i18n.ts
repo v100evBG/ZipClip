@@ -17,7 +17,7 @@ const en = {
   noMatch: "Nothing matches these filters",
   missingTitle: "Your recordings folder can't be found", missingText: "It may be on a drive that isn't connected, or it was moved.", tryAgain: "Try again",
   back: "Back", rename: "Rename", save: "Save", cancel: "Cancel", newName: "New name",
-  addFavorite: "Add to favorites", removeFavorite: "Remove from favorites", showInFolder: "Show in folder", toBin: "Move to Recycle Bin",
+  favorite: "Favorite", addFavorite: "Add to favorites", removeFavorite: "Remove from favorites", showInFolder: "Show in folder", toBin: "Move to Recycle Bin",
   favoriteLocked: "Favorites are protected. Remove it from favorites to delete it.",
   previous: "Previous", next: "Next", date: "Date", file: "File",
   play: "Play", pause: "Pause", mute: "Mute", unmute: "Sound on", fullscreen: "Full screen", position: "Position", volume: "Volume",
@@ -33,6 +33,22 @@ const en = {
   finishNone: "Nothing to delete. Everything was kept.", keepAfterAll: "Keep", done: "Done",
   folder: "Recordings folder", change: "Change", language: "Language", appearance: "Appearance", tSystem: "Same as Windows", tLight: "Light", tDark: "Dark",
   accentColor: "Color", accentWindows: "Same as Windows", accentCustom: "Your own color", close: "Close",
+  links: "Shared links", editName: "Click to rename", startHandle: "Start of the clip", endHandle: "End of the clip",
+  keeping: "Keeping {n} of {total}", startHere: "Start here", endHere: "End here", wholeVideo: "Whole video",
+  howBig: "How big should it be?", origQuality: "Original quality", discordFree: "Discord free", extraSmall: "Extra small", ownSize: "Choose a size", under: "Under {n} MB", about: "About {size}",
+  qLossless: "No quality loss. Ready in seconds.", qGood: "{h}p, {fps} fps. Will look good.", qSoft: "{h}p, {fps} fps. Will look a bit soft.", qPoor: "{h}p, {fps} fps. Quality will be poor. A shorter clip or a bigger size looks better.",
+  quickCut: "Quick cut", exactCut: "Exact cut", quickNote: "Instant. May start up to a second early.", exactNote: "Starts on the exact frame. Takes longer.",
+  soundLevel: "Sound: {n}%", micNote: "Your microphone is a separate track. Small versions mix it in.",
+  advanced: "Advanced", auto: "Automatic", quality: "Quality", qHigh: "High", qNormal: "Normal", qLow: "Low, smaller file", frameRate: "Frame rate", audio: "Sound",
+  aMix: "Game and microphone together", aSeparate: "Separate tracks", aGame: "Game only", aMic: "Microphone only", aNone: "No sound",
+  saveCopy: "Save a copy", saveReplace: "Save and delete the original", getLink: "Get a link", linkNote: "Anyone with the link can download or delete the file. It expires in about 7 days.",
+  makingClip: "Making your clip", uploading: "Uploading", savedAs: "Saved", dragMe: "Drag this into Discord", linkCopied: "Link copied. Paste it anywhere.", copyAgain: "Copy again", copied: "Link copied",
+  originalKept: "The new clip is saved, but the original couldn't be moved. Both files are still there.", replaced: "Saved. The original is in the Recycle Bin.",
+  saveFrame: "Save this frame as a picture", frameSaved: "Picture saved", saveJpeg: "Save as a normal picture", jpegNote: "HDR screenshots don't open in most apps. This makes a copy that does.",
+  sTrimmed: "(trimmed)", sCopy: "(copy)", sFrame: "(frame)", sJpeg: "(normal)",
+  eTooShort: "The clip is too short. Move the handles further apart.", eLimitSmall: "This video is too long for such a small file. Trim it or choose a bigger size.", eDiskFull: "There isn't enough free disk space.", eExport: "The clip couldn't be made. Your original is unchanged.",
+  eBusy: "Another clip is still being made. Wait for it to finish.", eOffline: "Can't reach filebin.net. Check your internet connection and try again.", eRefused: "filebin.net refused this file.", eFull: "filebin.net is full right now. Try again later.", eUpload: "The upload didn't finish. Try again.",
+  linksIntro: "Files you shared. They disappear by themselves on the date shown.", expires: "Until {date}", deleteUpload: "Delete upload", uploadDeleted: "The upload is deleted. The link no longer works.", noLinks: "Nothing is shared right now",
 };
 export type Key = keyof typeof en;
 
@@ -53,7 +69,7 @@ const bg: Record<Key, string> = {
   noMatch: "Нищо не отговаря на тези филтри",
   missingTitle: "Папката със записите не е намерена", missingText: "Може да е на диск, който не е свързан, или да е преместена.", tryAgain: "Опитай пак",
   back: "Назад", rename: "Преименувай", save: "Запази", cancel: "Отказ", newName: "Ново име",
-  addFavorite: "Добави в любими", removeFavorite: "Махни от любими", showInFolder: "Покажи в папката", toBin: "Премести в кошчето",
+  favorite: "Любимо", addFavorite: "Добави в любими", removeFavorite: "Махни от любими", showInFolder: "Покажи в папката", toBin: "Премести в кошчето",
   favoriteLocked: "Любимите са защитени. Махни го от любими, за да го изтриеш.",
   previous: "Предишен", next: "Следващ", date: "Дата", file: "Файл",
   play: "Пусни", pause: "Пауза", mute: "Без звук", unmute: "Включи звука", fullscreen: "Цял екран", position: "Позиция", volume: "Звук",
@@ -69,6 +85,22 @@ const bg: Record<Key, string> = {
   finishNone: "Няма нищо за изтриване. Всичко е запазено.", keepAfterAll: "Пази", done: "Готово",
   folder: "Папка със записи", change: "Промени", language: "Език", appearance: "Изглед", tSystem: "Като в Windows", tLight: "Светъл", tDark: "Тъмен",
   accentColor: "Цвят", accentWindows: "Като в Windows", accentCustom: "Твой цвят", close: "Затвори",
+  links: "Споделени", editName: "Щракни, за да преименуваш", startHandle: "Начало на клипа", endHandle: "Край на клипа",
+  keeping: "Остават {n} от {total}", startHere: "Започни оттук", endHere: "Завърши тук", wholeVideo: "Цялото видео",
+  howBig: "Колко голямо да е?", origQuality: "Оригинално качество", discordFree: "Безплатен Discord", extraSmall: "Много малко", ownSize: "Избери размер", under: "Под {n} MB", about: "Около {size}",
+  qLossless: "Без загуба на качество. Готово за секунди.", qGood: "{h}p, {fps} fps. Ще изглежда добре.", qSoft: "{h}p, {fps} fps. Ще е леко размазано.", qPoor: "{h}p, {fps} fps. Качеството ще е лошо. По-кратък клип или по-голям размер ще изглежда по-добре.",
+  quickCut: "Бързо рязане", exactCut: "Точно рязане", quickNote: "Веднага. Може да започне до секунда по-рано.", exactNote: "Започва от точния кадър. Отнема повече време.",
+  soundLevel: "Звук: {n}%", micNote: "Микрофонът ти е на отделна пътека. В малките версии се смесва с играта.",
+  advanced: "Разширени", auto: "Автоматично", quality: "Качество", qHigh: "Високо", qNormal: "Нормално", qLow: "Ниско, по-малък файл", frameRate: "Кадри в секунда", audio: "Звук",
+  aMix: "Игра и микрофон заедно", aSeparate: "Отделни пътеки", aGame: "Само играта", aMic: "Само микрофонът", aNone: "Без звук",
+  saveCopy: "Запази копие", saveReplace: "Запази и изтрий оригинала", getLink: "Вземи линк", linkNote: "Всеки с линка може да изтегли или изтрие файла. Изтича след около 7 дни.",
+  makingClip: "Правим клипа", uploading: "Качваме", savedAs: "Запазено", dragMe: "Завлачи това в Discord", linkCopied: "Линкът е копиран. Постави го където искаш.", copyAgain: "Копирай пак", copied: "Линкът е копиран",
+  originalKept: "Новият клип е запазен, но оригиналът не можа да се премести. И двата файла са там.", replaced: "Запазено. Оригиналът е в кошчето.",
+  saveFrame: "Запази кадъра като снимка", frameSaved: "Снимката е запазена", saveJpeg: "Запази като обикновена снимка", jpegNote: "HDR снимките не се отварят в повечето програми. Това прави копие, което се отваря.",
+  sTrimmed: "(изрязано)", sCopy: "(копие)", sFrame: "(кадър)", sJpeg: "(обикновена)",
+  eTooShort: "Клипът е твърде кратък. Раздалечи дръжките.", eLimitSmall: "Видеото е твърде дълго за толкова малък файл. Изрежи го или избери по-голям размер.", eDiskFull: "Няма достатъчно място на диска.", eExport: "Клипът не можа да се направи. Оригиналът не е променен.",
+  eBusy: "Друг клип още се прави. Изчакай да приключи.", eOffline: "Няма връзка с filebin.net. Провери интернета и опитай пак.", eRefused: "filebin.net отказа този файл.", eFull: "filebin.net е пълен в момента. Опитай по-късно.", eUpload: "Качването не завърши. Опитай пак.",
+  linksIntro: "Файлове, които са споделени. Изчезват сами на посочената дата.", expires: "До {date}", deleteUpload: "Изтрий качения файл", uploadDeleted: "Каченият файл е изтрит. Линкът вече не работи.", noLinks: "В момента нищо не е споделено",
 };
 
 export function t(key: Key, vars: Record<string, string | number> = {}): string {
@@ -81,4 +113,14 @@ export function errorText(e: unknown): string {
   if (code === "bad-name") return t("badName");
   if (code === "name-taken") return t("nameTaken");
   return t("fileBusy");
+}
+
+const exportErrors: Record<string, Key> = {
+  "too-short": "eTooShort", "limit-too-small": "eLimitSmall", "too-big": "eLimitSmall", "disk-full": "eDiskFull", busy: "eBusy", favorite: "favoriteLocked",
+  "no-connection": "eOffline", "upload-refused": "eRefused", "upload-full": "eFull", "upload-failed": "eUpload",
+};
+export function exportError(e: unknown): string {
+  const known = exportErrors[String(e)];
+  if (!known) console.error("export", e);
+  return t(known ?? "eExport");
 }

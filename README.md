@@ -7,12 +7,16 @@ A small Windows app for looking after NVIDIA ShadowPlay (NVIDIA App) recordings 
 ## What it does
 
 - **Library:** finds videos and screenshots in your ShadowPlay folder. Sort, filter and group by date, game, size, length, resolution or video format.
+- **Trim:** drag the handles on the timeline. A quick cut keeps the exact quality, an exact cut starts on the very frame you chose.
+- **Make it fit:** pick Discord's free limit or any size, and the result always stays under it. Louder sound, video format, resolution, frame rate and audio tracks are there if you need them.
+- **Share:** drag the finished clip into Discord, or get a [filebin.net](https://filebin.net) link with one click. Anyone with the link can download or delete the file, and it expires after about a week.
+- **Save a frame** as a picture, and turn HDR screenshots into normal ones.
 - **Keep or delete:** go through a month, a game or a size group one file at a time and swipe to decide. Nothing is deleted until the end.
 - **Free up space:** the biggest files first, with a preview.
 - **Favorites:** protected from every kind of cleanup.
 - **Rename**, English and Bulgarian, light and dark mode, and your Windows accent color.
 
-Deleted files go to the Recycle Bin, and originals are never edited.
+Deleted files go to the Recycle Bin, and originals are never edited. New clips are saved in `Videos\ZipClip`. Nothing leaves your PC unless you press **Get a link**.
 
 It reads H.264, HEVC and AV1 recordings, including HDR and separate microphone tracks, and PNG, JPEG, JPEG XR and EXR screenshots. Videos that Windows can't play are converted while you watch.
 
@@ -48,6 +52,8 @@ In debug builds, set `ZIPCLIP_DATA` to an empty folder to use a throwaway profil
 | `src/` | The screens (Svelte and TypeScript) |
 | `src-tauri/src/library.rs` | The file index, scanning, favorites, renaming |
 | `src-tauri/src/media.rs` | Everything that runs FFmpeg |
+| `src-tauri/src/export.rs` | Trimming, compressing and saving frames |
+| `src-tauri/src/share.rs` | Uploading to filebin.net |
 | `src-tauri/src/jxr.rs` | HDR screenshots, using Windows' own decoder |
 | `src-tauri/src/win.rs` | Recycle Bin, date formats, accent color |
 

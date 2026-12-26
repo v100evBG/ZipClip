@@ -9,12 +9,16 @@
   import Zoom from "./Zoom.svelte";
 
   // The parent recreates this component for each file ({#key}), so the item never changes here.
-  let { item, autoplay = false, muted = false, loop = false, zoomed = $bindable(false) }:
-    { item: Item; autoplay?: boolean; muted?: boolean; loop?: boolean; zoomed?: boolean } = $props();
+  let { item, autoplay = false, muted = false, loop = false, zoomed = $bindable(false), time = $bindable(0), range, gain = 1 }: {
+    item: Item; autoplay?: boolean; muted?: boolean; loop?: boolean; zoomed?: boolean; time?: number;
+    /** While trimming, playback stays inside this part and the trim timeline replaces the slider. */
+    range?: { start: number; end: number };
+    gain?: number;
+  } = $props();
 
   let video: HTMLVideoElement, box: HTMLDivElement;
   let converted: ConvertedSource | null = null;
-  let time = $state(0), duration = $state(0), paused = $state(true), waiting = $state(false), failed = $state(false), converting = $state(false);
+  let duration = $state(0), paused = $state(true), waiting = $state(false), failed = $state(false), converting = $state(false);
   // svelte-ignore state_referenced_locally
   let quiet = $state(muted);
 
@@ -32,7 +36,7 @@
     // For testing: localStorage.forceConvert = "1" behaves like a PC that can't play the file.
     if (localStorage.forceConvert) convert();
     else {
-      video.src = src(item.path);
+      video.src = src(item.path, item);
       if (autoplay) video.play().catch(() => {});
     }
   });
@@ -52,8 +56,42 @@
     else convert();
   }
   const ready = () => { waiting = false; converting = false; };
-  const toggle = () => (video.paused ? video.play().catch(() => {}) : video.pause());
-  const seek = (to: number) => { time = Math.min(duration, Math.max(0, to)); video.currentTime = time; };
+  function toggle() {
+    if (!video.paused) return video.pause();
+    if (range && (video.currentTime < range.start - 0.05 || video.currentTime >= range.end - 0.05)) seek(range.start);
+    video.play().catch(() => {});
+  }
+  export const pause = () => video.pause();
+  export const seek = (to: number) => { time = Math.min(duration, Math.max(0, to)); video.currentTime = time; };
+
+  function tick() {
+    time = video.currentTime;
+    if (range && !video.paused && time >= range.end) {
+      video.pause();
+      video.currentTime = time = range.end;
+    }
+  }
+  // The normal event only fires four times a second, too coarse to stop at the end handle.
+  $effect(() => {
+    if (paused) return;
+    let frame = requestAnimationFrame(function next() { tick(); frame = requestAnimationFrame(next); });
+    return () => cancelAnimationFrame(frame);
+  });
+
+  // Players can't go above 100%, so louder previews go through the browser's audio mixer.
+  let mixer: { context: AudioContext; node: GainNode } | null = null;
+  $effect(() => {
+    if (!mixer && gain === 1) return;
+    if (!mixer) {
+      const context = new AudioContext(), node = context.createGain(), limiter = context.createDynamicsCompressor();
+      limiter.threshold.value = -1; limiter.knee.value = 0; limiter.ratio.value = 20; limiter.attack.value = 0.002;
+      context.createMediaElementSource(video).connect(node).connect(limiter).connect(context.destination);
+      mixer = { context, node };
+    }
+    mixer.node.gain.value = gain;
+    mixer.context.resume();
+  });
+  onDestroy(() => mixer?.context.close());
 
   function key(e: KeyboardEvent) {
     if (e.key !== " " || (e.target as HTMLElement).closest("input, select, button")) return;
@@ -68,8 +106,8 @@
   <div class="screen">
     <Zoom bind:zoomed>
       <!-- svelte-ignore a11y_media_has_caption, a11y_click_events_have_key_events -->
-      <video bind:this={video} {loop} preload="metadata" onclick={() => !zoomed && toggle()} onloadedmetadata={metadata} onerror={trouble}
-        ontimeupdate={() => (time = video.currentTime)} onplay={() => (paused = false)} onpause={() => (paused = true)}
+      <video bind:this={video} crossorigin="anonymous" {loop} preload="metadata" onclick={() => !zoomed && toggle()} onloadedmetadata={metadata} onerror={trouble}
+        ontimeupdate={tick} onplay={() => (paused = false)} onpause={() => (paused = true)}
         onwaiting={() => (waiting = true)} onplaying={ready} oncanplay={ready}></video>
     </Zoom>
     {#if failed}<p class="msg">{t("previewFailed")}</p>
@@ -80,8 +118,8 @@
       {#if paused}<Play size={19} fill="currentColor" />{:else}<Pause size={19} fill="currentColor" />{/if}
     </button>
     <span class="num">{clock(time)}</span>
-    <input type="range" min="0" max={duration || 1} step="0.05" value={time} disabled={failed} aria-label={t("position")} aria-valuetext={clock(time)} oninput={(e) => seek(+e.currentTarget.value)} />
-    <span class="num">{clock(duration)}</span>
+    {#if range}<span class="gap"></span>{:else}<input type="range" min="0" max={duration || 1} step="0.05" value={time} disabled={failed} aria-label={t("position")} aria-valuetext={clock(time)} oninput={(e) => seek(+e.currentTarget.value)} />
+    <span class="num">{clock(duration)}</span>{/if}
     <button onclick={() => { quiet = !quiet; video.muted = quiet; }} aria-label={t(quiet ? "unmute" : "mute")} title={t(quiet ? "unmute" : "mute")}>
       {#if quiet}<VolumeX size={19} />{:else}<Volume2 size={19} />{/if}
     </button>
@@ -103,4 +141,5 @@
   .controls button:focus-visible, .controls input:focus-visible { outline-color: #fff; }
   .controls input { flex: 1; min-width: 40px; accent-color: #fff; }
   .controls span { font-size: 13px; }
+  .gap { flex: 1; }
 </style>

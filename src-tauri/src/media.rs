@@ -97,7 +97,7 @@ pub fn probe(tools: &Tools, path: &Path) -> Result<Info, String> {
     })
 }
 
-fn run(cmd: &mut Command, out: &Path) -> Result<(), String> {
+pub fn run(cmd: &mut Command, out: &Path) -> Result<(), String> {
     let r = cmd.stdout(Stdio::null()).stderr(Stdio::piped()).output().map_err(|e| e.to_string())?;
     let written = std::fs::metadata(out).map(|m| m.len() > 0).unwrap_or(false);
     if r.status.success() && written {
@@ -160,6 +160,19 @@ pub fn image_to_jpeg(tools: &Tools, path: &Path, width: u32, out: &Path) -> Resu
             .arg(out),
         out,
     )
+}
+
+/// One small picture for the trim timeline, returned as JPEG data.
+pub fn strip_frame(tools: &Tools, path: &Path, at: f64, hdr: bool) -> Result<Vec<u8>, String> {
+    let filter = if hdr { format!("scale=-2:96,{TONEMAP}") } else { "scale=-2:96".into() };
+    let out = tools
+        .ffmpeg_background()
+        .args(["-skip_frame", "nokey", "-noaccurate_seek", "-ss", &format!("{at:.2}"), "-i"])
+        .arg(path)
+        .args(["-map", "0:v:0", "-frames:v", "1", "-vf", &filter, "-q:v", "5", "-f", "mjpeg", "pipe:1"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.stdout.is_empty() { Err("no picture".into()) } else { Ok(out.stdout) }
 }
 
 /// A running conversion to H.264 for videos the built-in player can't open.

@@ -39,6 +39,7 @@ svg { flex: none; }
 .btn.icon { width: 36px; padding: 0; }
 .btn.plain { border-color: transparent; background: none; }
 .btn.plain:hover:not(:disabled) { background: var(--hover); }
+.btn.plain.on { background: var(--accent-soft); }
 .btn.big { min-height: 46px; padding: 0 22px; font-size: 15px; }
 
 select, input[type="text"] { min-height: 36px; border: 1px solid var(--ctl-line); border-radius: 7px; background: var(--ctl); padding: 0 10px; }

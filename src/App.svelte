@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { Clapperboard, HardDrive, Layers, Settings as Gear, X } from "@lucide/svelte";
+  import { Clapperboard, HardDrive, Layers, Link, Settings as Gear, X } from "@lucide/svelte";
   import { app, refresh, start } from "./lib/app.svelte";
   import { t } from "./lib/i18n";
   import type { View } from "./lib/types";
+  import Links from "./Links.svelte";
   import Library from "./Library.svelte";
   import Review from "./Review.svelte";
   import Settings from "./Settings.svelte";
@@ -11,12 +12,15 @@
   import Welcome from "./Welcome.svelte";
 
   start();
-  const tabs = [
+  const all = [
     { id: "library", icon: Clapperboard },
     { id: "review", icon: Layers },
     { id: "space", icon: HardDrive },
+    { id: "links", icon: Link },
     { id: "settings", icon: Gear },
   ] as const;
+  // Shared links only take up space once there are some.
+  let tabs = $derived(all.filter((tab) => tab.id !== "links" || app.links.length));
   function go(view: View) {
     app.viewer = null;
     app.view = view;
@@ -41,7 +45,7 @@
             <h1>{t("missingTitle")}</h1>
             <p class="dim">{t("missingText")}</p>
             <div class="row">
-              <button class="btn primary" onclick={refresh}>{t("tryAgain")}</button>
+              <button class="btn primary" onclick={() => refresh()}>{t("tryAgain")}</button>
               <button class="btn" onclick={() => go("settings")}>{t("otherFolder")}</button>
             </div>
           </div>
@@ -50,6 +54,7 @@
           {#if app.view === "library"}<div class="page" inert={!!app.viewer}><Library /></div>{/if}
           {#if app.view === "review"}<Review />{/if}
           {#if app.view === "space"}<Space />{/if}
+          {#if app.view === "links"}<Links />{/if}
           {#if app.view === "settings"}<Settings />{/if}
           {#if app.viewer}<Viewer />{/if}
         {/if}
