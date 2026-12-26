@@ -128,7 +128,7 @@
 </div>
 
 <style>
-  .player { width: 100%; height: 100%; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; background: #0b0c0e; color: #fff; border-radius: 9px; overflow: hidden; }
+  .player { width: 100%; height: 100%; min-height: 0; display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); background: #0b0c0e; color: #fff; border-radius: 9px; overflow: hidden; }
   .screen { position: relative; min-height: 0; }
   video { width: 100%; height: 100%; display: block; object-fit: contain; }
   .msg { position: absolute; inset: 0; margin: auto; height: fit-content; width: fit-content; max-width: 46ch; text-align: center; padding: 12px 18px; }
@@ -139,7 +139,7 @@
   .controls button { width: 36px; height: 36px; display: grid; place-items: center; border: 0; border-radius: 7px; background: none; }
   .controls button:hover:not(:disabled) { background: #33373e; }
   .controls button:focus-visible, .controls input:focus-visible { outline-color: #fff; }
-  .controls input { flex: 1; min-width: 40px; accent-color: #fff; }
+  .controls input { flex: 1; width: 0; min-width: 40px; accent-color: #fff; }
   .controls span { font-size: 13px; }
   .gap { flex: 1; }
 </style>

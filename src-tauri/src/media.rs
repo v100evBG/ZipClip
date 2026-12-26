@@ -117,10 +117,11 @@ pub fn video_thumb(tools: &Tools, path: &Path, info: &Info, out: &Path) -> Resul
         run(
             tools
                 .ffmpeg_background()
-                // Only decode the nearest full frame: several times faster, and the exact moment doesn't matter.
+                // Only decode the full frame before this moment: several times faster than the exact one.
+                // Passthrough keeps FFmpeg from dropping it for being slightly too early.
                 .args(["-skip_frame", "nokey", "-noaccurate_seek", "-ss", &format!("{at:.2}"), "-i"])
                 .arg(path)
-                .args(["-map", "0:v:0", "-frames:v", "1", "-vf", &filter, "-q:v", "4", "-y"])
+                .args(["-map", "0:v:0", "-frames:v", "1", "-fps_mode", "passthrough", "-vf", &filter, "-q:v", "4", "-y"])
                 .arg(out),
             out,
         )
@@ -169,7 +170,7 @@ pub fn strip_frame(tools: &Tools, path: &Path, at: f64, hdr: bool) -> Result<Vec
         .ffmpeg_background()
         .args(["-skip_frame", "nokey", "-noaccurate_seek", "-ss", &format!("{at:.2}"), "-i"])
         .arg(path)
-        .args(["-map", "0:v:0", "-frames:v", "1", "-vf", &filter, "-q:v", "5", "-f", "mjpeg", "pipe:1"])
+        .args(["-map", "0:v:0", "-frames:v", "1", "-fps_mode", "passthrough", "-vf", &filter, "-q:v", "5", "-f", "mjpeg", "pipe:1"])
         .output()
         .map_err(|e| e.to_string())?;
     if out.stdout.is_empty() { Err("no picture".into()) } else { Ok(out.stdout) }
