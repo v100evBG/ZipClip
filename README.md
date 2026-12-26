@@ -2,7 +2,14 @@
 
 A small Windows app for looking after NVIDIA ShadowPlay (NVIDIA App) recordings and screenshots. It is made for people who just want to find a clip, tidy up and share.
 
-> ZipClip is in development. There is no installer to download yet.
+## Install
+
+1. Download [ZipClip-Setup.exe](https://github.com/v100evBG/ZipClip/releases/latest/download/ZipClip-Setup.exe).
+2. Open it. It downloads the newest version, installs it and opens ZipClip.
+
+Windows may warn about an unknown publisher, because ZipClip isn't signed with a paid certificate. Press **More info**, then **Run anyway**. No administrator password is needed.
+
+ZipClip tells you when there is a new version, and **Update now** installs it.
 
 ## What it does
 
@@ -33,7 +40,6 @@ You need [Node.js](https://nodejs.org), [pnpm](https://pnpm.io), [Rust](https://
 pnpm install
 powershell -ExecutionPolicy Bypass -File scripts/get-ffmpeg.ps1
 pnpm tauri dev      # run it
-pnpm tauri build    # make the installer
 ```
 
 Checks:
@@ -45,7 +51,19 @@ cd src-tauri; cargo test
 
 In debug builds, set `ZIPCLIP_DATA` to an empty folder to use a throwaway profile.
 
-Updates are looked up in the GitHub repository named by `HOME` in `src-tauri/src/updates.rs`. It is empty for now, so the check has nowhere to look. Settings can point to a private repository instead, and its key is kept in Windows Credential Manager.
+## Installer and updates
+
+`installer/` is a small program, `ZipClip-Setup.exe`. It asks GitHub for the newest release, replaces itself first if that release has a newer Setup, then downloads the ZipClip package and installs it. It only installs files signed with ZipClip's own key. **Update now** in the app starts the same program.
+
+To publish a version:
+
+1. Set the same new version in `src-tauri/Cargo.toml` and `installer/Cargo.toml`.
+2. Commit and push.
+3. Run `powershell -ExecutionPolicy Bypass -File scripts/release.ps1 -Publish`. Without `-Publish` it only builds the files in `release/`.
+
+The script needs the private signing key in `%USERPROFILE%\.zipclip\update.key`. Keep a backup somewhere safe and never publish it. Without it, installed copies can't be updated.
+
+For a fork, change `HOME` in `installer/src/release.rs`, `PUBLIC_KEY` in `installer/src/main.rs` and `$repo` in `scripts/release.ps1`. Settings can also point to a private repository, and its key is kept in Windows Credential Manager.
 
 ## How it is put together
 
@@ -57,7 +75,8 @@ Updates are looked up in the GitHub repository named by `HOME` in `src-tauri/src
 | `src-tauri/src/export.rs` | Trimming, compressing and saving frames |
 | `src-tauri/src/share.rs` | Uploading to filebin.net |
 | `src-tauri/src/jxr.rs` | HDR screenshots, using Windows' own decoder |
-| `src-tauri/src/updates.rs` | Checking GitHub for a new version |
+| `installer/` | ZipClip Setup, and the code that finds new versions |
+| `scripts/` | Getting FFmpeg and publishing a version |
 | `src-tauri/src/win.rs` | Recycle Bin, clipboard, saved key, date formats, accent color |
 
 ## Credits

@@ -147,13 +147,11 @@ pub fn disk_space(folder: &Path) -> Option<(u64, u64)> {
     Some((free, total))
 }
 
-const SECRET: &str = "ZipClip update key";
-
 /// Keeps the update key in Windows Credential Manager, never in a file. Empty removes it.
 pub fn set_secret(value: &str) -> Result<(), String> {
     use windows::core::PWSTR;
     use windows::Win32::Security::Credentials::*;
-    let mut name: Vec<u16> = SECRET.encode_utf16().chain([0]).collect();
+    let mut name: Vec<u16> = crate::updates::SECRET.encode_utf16().chain([0]).collect();
     unsafe {
         if value.is_empty() {
             let _ = CredDeleteW(PCWSTR(name.as_ptr()), CRED_TYPE_GENERIC, None);
@@ -169,18 +167,6 @@ pub fn set_secret(value: &str) -> Result<(), String> {
             ..Default::default()
         };
         CredWriteW(&cred, 0).map_err(|e| e.message())
-    }
-}
-
-pub fn secret() -> Option<String> {
-    use windows::Win32::Security::Credentials::*;
-    let mut found = std::ptr::null_mut();
-    unsafe {
-        CredReadW(&HSTRING::from(SECRET), CRED_TYPE_GENERIC, None, &mut found).ok()?;
-        let c = &*found;
-        let text = String::from_utf8(std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize).to_vec()).ok();
-        CredFree(found as _);
-        text
     }
 }
 

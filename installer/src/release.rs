@@ -1,17 +1,15 @@
-//! Looks for a newer version on GitHub.
+//! Finds the newest version on GitHub. Used by both the app and its installer.
 
-use serde::Serialize;
 use serde_json::Value;
 use std::time::Duration;
+use windows::core::HSTRING;
+use windows::Win32::Security::Credentials::{CredFree, CredReadW, CRED_TYPE_GENERIC};
 
-/// Where official versions are published, as "owner/name". Empty until the repository exists.
-pub const HOME: &str = "";
+/// Where official versions are published, as "owner/name".
+pub const HOME: &str = "v100evBG/ZipClip";
 
-#[derive(Serialize)]
-pub struct Update {
-    pub version: String,
-    pub url: String,
-}
+/// Name of the saved GitHub key in Windows Credential Manager.
+pub const SECRET: &str = "ZipClip update key";
 
 /// Accepts "owner/name" or a pasted GitHub address.
 pub fn repo(text: &str) -> Option<String> {
@@ -27,15 +25,52 @@ fn numbers(version: &str) -> Vec<u32> {
     core.split('.').map(|n| n.parse().unwrap_or(0)).collect()
 }
 
-/// None means this is the newest version.
-pub fn check(repo: &str, key: Option<&str>) -> Result<Option<Update>, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(20)))
+/// The key for a private repository, if one was saved.
+pub fn secret() -> Option<String> {
+    let mut found = std::ptr::null_mut();
+    unsafe {
+        CredReadW(&HSTRING::from(SECRET), CRED_TYPE_GENERIC, None, &mut found).ok()?;
+        let c = &*found;
+        let text = String::from_utf8(std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize).to_vec()).ok();
+        CredFree(found as _);
+        text
+    }
+}
+
+pub fn agent(limit: Option<Duration>) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(20)))
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .timeout_global(limit)
         .user_agent(concat!("ZipClip/", env!("CARGO_PKG_VERSION")))
         .http_status_as_error(false)
         .build()
-        .into();
-    let mut ask = agent.get(format!("https://api.github.com/repos/{repo}/releases/latest")).header("Accept", "application/vnd.github+json");
+        .into()
+}
+
+pub struct Release {
+    pub version: String,
+    /// GitHub's full description, with the list of files.
+    #[allow(dead_code)] // The app only needs the version.
+    pub json: Value,
+}
+
+impl Release {
+    pub fn is_newer(&self) -> bool {
+        numbers(&self.version) > numbers(env!("CARGO_PKG_VERSION"))
+    }
+}
+
+pub fn newest(repo: &str, key: Option<&str>) -> Result<Release, String> {
+    #[allow(unused_mut)]
+    let mut api = "https://api.github.com".to_string();
+    #[cfg(debug_assertions)] // Lets test builds use a pretend GitHub.
+    if let Ok(test) = std::env::var("ZIPCLIP_API") {
+        api = test;
+    }
+    let mut ask = agent(Some(Duration::from_secs(20)))
+        .get(format!("{api}/repos/{repo}/releases/latest"))
+        .header("Accept", "application/vnd.github+json");
     if let Some(k) = key {
         ask = ask.header("Authorization", format!("Bearer {k}"));
     }
@@ -48,8 +83,7 @@ pub fn check(repo: &str, key: Option<&str>) -> Result<Option<Update>, String> {
     }
     let json: Value = answer.body_mut().read_json().map_err(|_| "update-failed".to_string())?;
     let version = json["tag_name"].as_str().unwrap_or("").trim_start_matches(['v', 'V']).to_string();
-    let url = json["html_url"].as_str().unwrap_or("").to_string();
-    Ok((numbers(&version) > numbers(env!("CARGO_PKG_VERSION"))).then_some(Update { version, url }))
+    Ok(Release { version, json })
 }
 
 #[cfg(test)]

@@ -92,7 +92,7 @@ const en = {
   checkNow: "Check for updates",
   checking: "Checking",
   updateFound: "Version {v} is available",
-  openDownload: "Open download page",
+  updateNow: "Update now",
   upToDate: "You have the newest version.",
   autoCheck: "Check when ZipClip starts",
   privateRepo: "Private updates",
@@ -109,6 +109,8 @@ const en = {
   uKey: "GitHub didn't accept the key.",
   uNone: "No versions found. If the repository is private, check the key.",
   uOffline: "Can't reach GitHub. Check your internet connection and try again.",
+  uBusy: "Wait for your clip to finish, then update.",
+  uStart: "The update couldn't start. Try again later.",
   uFailed: "GitHub didn't answer properly. Try again later.",
 };
 export type Key = keyof typeof en;
@@ -205,7 +207,7 @@ const bg: Record<Key, string> = {
   checkNow: "Провери за обновления",
   checking: "Проверяваме",
   updateFound: "Има нова версия {v}",
-  openDownload: "Страница за изтегляне",
+  updateNow: "Обнови сега",
   upToDate: "Имаш най-новата версия.",
   autoCheck: "Проверявай при стартиране на ZipClip",
   privateRepo: "Частни обновления",
@@ -222,6 +224,8 @@ const bg: Record<Key, string> = {
   uKey: "GitHub не прие ключа.",
   uNone: "Не са намерени версии. Ако хранилището е частно, провери ключа.",
   uOffline: "Няма връзка с GitHub. Провери интернета и опитай пак.",
+  uBusy: "Изчакай клипа да стане готов и тогава обнови.",
+  uStart: "Обновяването не започна. Опитай по-късно.",
   uFailed: "GitHub не отговори правилно. Опитай по-късно.",
 };
 
@@ -247,5 +251,5 @@ export function exportError(e: unknown): string {
   return t(known ?? "eExport");
 }
 
-const updateErrors: Record<string, Key> = { "update-source": "uSource", "update-key": "uKey", "update-none": "uNone", "update-offline": "uOffline" };
+const updateErrors: Record<string, Key> = { "update-source": "uSource", "update-key": "uKey", "update-none": "uNone", "update-offline": "uOffline", "update-busy": "uBusy", "update-start": "uStart" };
 export const updateError = (e: unknown) => t(updateErrors[String(e)] ?? "uFailed");

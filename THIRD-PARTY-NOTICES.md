@@ -12,4 +12,4 @@ FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project.
 
 ## Libraries
 
-ZipClip is built with Tauri, Svelte, Lucide icons, SQLite and other open-source packages. Exact versions are listed in `src-tauri/Cargo.lock` and `pnpm-lock.yaml`.
+ZipClip is built with Tauri, Svelte, Lucide icons, SQLite and other open-source packages. Exact versions are listed in `src-tauri/Cargo.lock`, `installer/Cargo.lock` and `pnpm-lock.yaml`.

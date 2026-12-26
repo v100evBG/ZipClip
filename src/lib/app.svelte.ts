@@ -1,6 +1,6 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { t } from "./i18n";
+import { t, updateError } from "./i18n";
 import { applyTheme } from "./theme";
 import type { Item, Link, Settings, View } from "./types";
 
@@ -99,13 +99,16 @@ export async function start() {
     refresh();
   });
   if (app.settings.check_updates) {
-    invoke<{ version: string; url: string } | null>("check_updates")
-      .then((u) => u && toast(t("updateFound", { v: u.version }), { label: t("openDownload"), run: () => invoke("open_release", { url: u.url }) }))
+    invoke<string | null>("check_updates")
+      .then((u) => u && toast(t("updateFound", { v: u }), { label: t("updateNow"), run: installUpdate }))
       .catch(() => {}); // Offline or not set up yet: Settings explains it when asked.
   }
   setInterval(() => { if (!document.hidden) refresh(); }, 60_000);
   await refresh();
 }
+
+/** ZipClip closes, and Setup opens the new version. */
+export const installUpdate = () => invoke("install_update").catch((e) => toast(updateError(e)));
 
 export function replace(item: Item) {
   app.items = app.items.map((i) => (i.id === item.id ? item : i));

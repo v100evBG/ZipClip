@@ -3,6 +3,12 @@ node_modules/
 dist/
 src-tauri/target/
 src-tauri/gen/
+installer/target/
+release/
+
+# ZipClip Setup is built by scripts/release.ps1
+src-tauri/resources/setup/*
+!src-tauri/resources/setup/.gitkeep
 
 # FFmpeg is downloaded by scripts/get-ffmpeg.ps1
 src-tauri/resources/ffmpeg/*

@@ -1,19 +1,20 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { Check, RefreshCw } from "@lucide/svelte";
-  import { app, saveSettings, toast } from "./lib/app.svelte";
+  import { app, installUpdate, saveSettings, toast } from "./lib/app.svelte";
   import { clipsFolder, pickClipsFolder, pickFolder } from "./lib/folder";
+  import { job } from "./lib/job.svelte";
   import { t, updateError } from "./lib/i18n";
   import { DISCORD, type Settings } from "./lib/types";
 
   const colors = ["#c42b1c", "#d9730d", "#ffc52e", "#1e8a4c", "#0f7f8c", "#0067c0", "#7a4fd0", "#c2388a"];
   let custom = $derived(app.settings.accent && !colors.includes(app.settings.accent) ? app.settings.accent : null);
 
-  let checking = $state(false), answer = $state(""), found = $state<{ version: string; url: string } | null>(null), key = $state("");
+  let checking = $state(false), answer = $state(""), found = $state<string | null>(null), key = $state("");
   async function check() {
     [checking, answer, found] = [true, "", null];
     try {
-      found = await invoke<{ version: string; url: string } | null>("check_updates");
+      found = await invoke<string | null>("check_updates");
       if (!found) answer = t("upToDate");
     } catch (e) {
       answer = updateError(e);
@@ -83,7 +84,7 @@
     <h2>{t("updates")}</h2>
     <div class="stack">
       <div class="line"><span class="num">{t("version", { v: app.version })}</span><button class="btn" disabled={checking} onclick={check}><RefreshCw size={16} />{t(checking ? "checking" : "checkNow")}</button></div>
-      {#if found}<div class="line"><b>{t("updateFound", { v: found.version })}</b><button class="btn primary" onclick={() => invoke("open_release", { url: found!.url })}>{t("openDownload")}</button></div>
+      {#if found}<div class="line"><b>{t("updateFound", { v: found })}</b><button class="btn primary" disabled={job.running} onclick={installUpdate}>{t("updateNow")}</button></div>
       {:else if answer}<p role="status">{answer}</p>{/if}
       <label class="check"><input type="checkbox" checked={app.settings.check_updates} onchange={(e) => saveSettings({ check_updates: e.currentTarget.checked })} />{t("autoCheck")}</label>
       <details>

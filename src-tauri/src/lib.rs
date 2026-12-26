@@ -3,6 +3,7 @@ mod jxr;
 mod library;
 mod media;
 mod share;
+#[path = "../../installer/src/release.rs"]
 mod updates;
 mod win;
 
@@ -118,7 +119,7 @@ fn startup(app: AppHandle, state: State<App>) -> Startup {
         region: win::region(),
         default_clips: state.default_made.to_string_lossy().into(),
         version: env!("CARGO_PKG_VERSION"),
-        update_key: win::secret().is_some(),
+        update_key: updates::secret().is_some(),
     }
 }
 
@@ -484,27 +485,53 @@ fn copy_file(state: State<App>, path: PathBuf) -> Res<()> {
     if state.known(&path) { win::copy_file(&path) } else { Err("unknown file".into()) }
 }
 
-/// Looks for a newer version. `repo` is only given while trying out another source.
+impl App {
+    /// Where updates come from, and whether that is the official place.
+    fn update_source(&self) -> Res<(String, bool)> {
+        let chosen = self.settings.lock().unwrap().update_repo.clone();
+        let repo = updates::repo(if chosen.trim().is_empty() { updates::HOME } else { &chosen }).ok_or("update-source")?;
+        let official = repo == updates::HOME;
+        Ok((repo, official))
+    }
+}
+
+/// The version number of a newer release, if there is one.
 #[tauri::command(async)]
-fn check_updates(state: State<App>) -> Res<Option<updates::Update>> {
-    let chosen = state.settings.lock().unwrap().update_repo.clone();
-    let repo = updates::repo(if chosen.trim().is_empty() { updates::HOME } else { &chosen }).ok_or("update-source")?;
-    updates::check(&repo, win::secret().as_deref())
+fn check_updates(state: State<App>) -> Res<Option<String>> {
+    let (repo, official) = state.update_source()?;
+    let key = if official { None } else { updates::secret() };
+    let newest = updates::newest(&repo, key.as_deref())?;
+    Ok(newest.is_newer().then_some(newest.version))
+}
+
+/// Hands over to ZipClip Setup, which downloads and installs the new version, and closes the app.
+#[tauri::command(async)]
+fn install_update(app: AppHandle, state: State<App>) -> Res<()> {
+    if state.job.lock().unwrap().is_some() {
+        return Err("update-busy".into());
+    }
+    let (repo, _) = state.update_source()?;
+    let bundled = app.path().resource_dir().map_err(|e| e.to_string())?.join("setup").join("ZipClip-Setup.exe");
+    // It runs from a copy, because the installed one is about to be replaced.
+    let folder = std::env::temp_dir().join("zipclip-update");
+    let setup = folder.join("ZipClip-Setup.exe");
+    std::fs::create_dir_all(&folder).and_then(|_| std::fs::copy(bundled, &setup)).map_err(|_| "update-start")?;
+    let me = std::env::current_exe().map_err(|_| "update-start")?;
+    let lang = state.settings.lock().unwrap().lang.clone();
+    std::process::Command::new(setup)
+        .arg("--update")
+        .args(["--lang", &lang, "--repo", &repo])
+        .arg("--app")
+        .arg(me)
+        .spawn()
+        .map_err(|_| "update-start")?;
+    app.exit(0);
+    Ok(())
 }
 
 #[tauri::command(async)]
 fn set_update_key(key: String) -> Res<()> {
     win::set_secret(key.trim())
-}
-
-/// Opens a GitHub page in the browser, and nothing else.
-#[tauri::command(async)]
-fn open_release(url: String) -> Res<()> {
-    let safe = url.starts_with("https://github.com/") && !url.contains(['"', ' ', '\n']);
-    if !safe {
-        return Err("unknown address".into());
-    }
-    std::process::Command::new("explorer.exe").arg(url).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
@@ -582,7 +609,7 @@ pub fn run() {
             startup, windows_accent, save_settings, list_items, rescan, set_favorite, set_review, rename_item,
             recycle_items, show_in_folder, open_recycle_bin, viewable_image, preview_start, preview_read, preview_stop,
             strip_frame, plan_export, export_clip, share_item, cancel_job, save_picture, list_links, delete_link, show_made, copy_text, copy_file, undo_recycle,
-            disk_space, microphone, check_updates, set_update_key, open_release
+            disk_space, microphone, check_updates, set_update_key, install_update
         ])
         .build(tauri::generate_context!())
         .expect("the app could not start")
