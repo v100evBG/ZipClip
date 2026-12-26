@@ -123,7 +123,6 @@ export function replace(item: Item) {
 
 export async function loadLinks() {
   app.links = await invoke<Link[]>("list_links");
-  if (!app.links.length && app.view === "links") app.view = "library";
 }
 
 /** The version makes the player fetch a file again when another one has taken its name. */

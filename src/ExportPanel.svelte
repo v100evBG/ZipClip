@@ -25,6 +25,8 @@
   const GIF_SECONDS = 30;
   let width = $state(480);
   const other = (format: "gif" | "mp3" | "ogg") => ask("save", { ...request(), summary: null, format, width }, label(item));
+  /** Without this, saving would only make a second copy of the same file. */
+  let changed = $derived(target !== null || (!!summary && !summary.untouched));
   const request = () => ({ item, options: $state.snapshot(options), trimmed, summary });
 
   /** Straight to the clipboard, under the name a saved copy would get. */
@@ -118,10 +120,11 @@
 
   <div class="actions">
     <div class="two">
-      <button class="btn primary big" disabled={!!problem} onclick={() => ask("save", request(), shortName(tag))}><Download size={18} />{t("saveCopy")}</button>
-      <button class="btn big" disabled={!!problem} onclick={() => ask("link", request())}><Link size={18} />{t("getLink")}</button>
-      <button class="btn big all" disabled={!!problem} title={t("clipboardNote")} onclick={clipboard}><ClipboardCopy size={18} />{t("toClipboard")}</button>
+      <button class="btn primary big" disabled={!!problem || !changed} title={changed ? undefined : t("nothingChanged")} onclick={() => ask("save", request(), shortName(tag))}><Download size={18} />{t("saveCopy")}</button>
+      <button class="btn big" disabled={!!problem} title={t("linkNote")} onclick={() => ask("link", request())}><Link size={18} />{t("getLink")}</button>
+      <button class="btn big all" disabled={!!problem || !changed} title={t(changed ? "clipboardNote" : "nothingChanged")} onclick={clipboard}><ClipboardCopy size={18} />{t("toClipboard")}</button>
     </div>
+    {#if !changed && !problem && summary}<p class="dim small hint">{t("nothingChanged")}</p>{/if}
     <p class="dim small">{t("linkNote")}</p>
     {#if !item.favorite && !summary?.untouched}<div class="apart"><button class="btn plain" disabled={!!problem} onclick={() => ask("replace", request())}><Replace size={16} />{t("saveReplace")}</button></div>{/if}
   </div>
@@ -160,5 +163,5 @@
   .all { grid-column: 1 / -1; }
   .apart { border-top: 1px solid var(--line); padding-top: 5px; display: grid; }
   .small { font-size: 13px; }
-  @media (max-height: 680px) { .small { display: none; } }
+  @media (max-height: 680px) { .hint { display: none; } }
 </style>

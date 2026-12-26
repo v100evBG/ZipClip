@@ -26,8 +26,6 @@
     { id: "links", icon: Link },
     { id: "settings", icon: Gear },
   ] as const;
-  // Shared links only take up space once there are some.
-  let tabs = $derived(all.filter((tab) => tab.id !== "links" || app.links.length));
   function go(view: View) {
     app.viewer = null;
     app.view = view;
@@ -40,7 +38,7 @@
   {:else}
     <div class="shell">
       <nav>
-        {#each tabs as { id, icon: Icon } (id)}
+        {#each all as { id, icon: Icon } (id)}
           {#if id === "settings"}
             <!-- Messages live here, where they never cover anything. -->
             <div class="notes" role="status">

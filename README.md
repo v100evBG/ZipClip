@@ -29,7 +29,7 @@ ZipClip tells you when there is a new version, and **Update now** installs it.
 - **Favorites:** protected from every kind of cleanup.
 - **Rename**, English and Bulgarian, light and dark mode, and your Windows accent color.
 
-Deleted files go to the Recycle Bin and **Undo** brings them back. Originals are never edited. New clips are saved in `Videos\ZipClip` unless you choose another folder. Your files never leave your PC unless you press **Get a link**. The app can also ask GitHub if there is a new version, which you can turn off in Settings.
+Deleted files go to the Recycle Bin and **Undo** brings them back. Originals are only replaced when you ask for it, and even then the old file goes to the Recycle Bin. New clips are saved in `Videos\ZipClip` unless you choose another folder. Your files never leave your PC unless you press **Get a link**. The app can also ask GitHub if there is a new version, which you can turn off in Settings.
 
 It reads H.264, HEVC and AV1 recordings, including HDR and separate microphone tracks, and PNG, JPEG, JPEG XR and EXR screenshots. Videos that Windows can't play are converted while you watch. On the first start ZipClip checks for H.264, H.265 and AV1 support and links to downloads for anything missing.
 
