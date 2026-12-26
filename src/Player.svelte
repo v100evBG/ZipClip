@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Maximize, Pause, Play, Volume2, VolumeX } from "@lucide/svelte";
-  import { onDestroy, onMount } from "svelte";
+  import { onMount } from "svelte";
   import { src } from "./lib/app.svelte";
   import { ConvertedSource } from "./lib/converted";
   import { clock } from "./lib/format";
@@ -31,6 +31,8 @@
   }
 
   onMount(() => {
+    // Kept for closing: by then Svelte has already cleared `video`.
+    const element = video;
     duration = item.duration;
     video.muted = quiet;
     // For testing: localStorage.forceConvert = "1" behaves like a PC that can't play the file.
@@ -39,10 +41,11 @@
       video.src = src(item.path, item);
       if (autoplay) video.play().catch(() => {});
     }
-  });
-  onDestroy(() => {
-    if (converted) converted.close();
-    else { video.removeAttribute("src"); video.load(); }
+    return () => {
+      if (converted) converted.close();
+      else { element.removeAttribute("src"); element.load(); }
+      mixer?.context.close();
+    };
   });
 
   // Without a codec Windows may still play just the sound, which shows up as a zero-sized picture.
@@ -61,10 +64,11 @@
     if (range && (video.currentTime < range.start - 0.05 || video.currentTime >= range.end - 0.05)) seek(range.start);
     video.play().catch(() => {});
   }
-  export const pause = () => video.pause();
-  export const seek = (to: number) => { time = Math.min(duration, Math.max(0, to)); video.currentTime = time; };
+  export const pause = () => video?.pause();
+  export const seek = (to: number) => { time = Math.min(duration, Math.max(0, to)); if (video) video.currentTime = time; };
 
   function tick() {
+    if (!video) return;
     time = video.currentTime;
     if (range && !video.paused && time >= range.end) {
       video.pause();
@@ -91,7 +95,6 @@
     mixer.node.gain.value = gain;
     mixer.context.resume();
   });
-  onDestroy(() => mixer?.context.close());
 
   function key(e: KeyboardEvent) {
     if (e.key !== " " || (e.target as HTMLElement).closest("input, select, button")) return;

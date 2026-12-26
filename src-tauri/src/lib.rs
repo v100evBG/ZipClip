@@ -386,13 +386,17 @@ fn show_made(state: State<App>, path: PathBuf) -> Res<()> {
 }
 
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+    let mut builder = tauri::Builder::default();
+    // A test copy with its own profile may run next to the real app.
+    if !(cfg!(debug_assertions) && std::env::var_os("ZIPCLIP_DATA").is_some()) {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
                 let _ = w.set_focus();
             }
-        }))
+        }));
+    }
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_drag::init())
         .setup(|app| {
