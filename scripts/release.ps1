@@ -18,6 +18,13 @@ if ($Publish) {
     if (git status --porcelain) { throw 'Commit your changes first.' }
     git fetch -q origin; Confirm-Ok 'git fetch'
     if ((git rev-parse HEAD) -ne (git rev-parse origin/main)) { throw 'Push your commits first.' }
+    # The sign-in that git already uses for GitHub. PowerShell may put an invisible mark in front of piped text, which git refuses.
+    $plain = New-Object Text.UTF8Encoding $false
+    [Console]::InputEncoding = $plain
+    $OutputEncoding = $plain
+    $login = "protocol=https`nhost=github.com`n`n" | git credential fill
+    $token = ($login | Where-Object { $_ -like 'password=*' }) -replace '^password=', ''
+    if (-not $token) { throw 'Git has no sign-in for GitHub on this PC.' }
 }
 
 $out = "$root\release"
@@ -44,9 +51,6 @@ foreach ($file in Get-ChildItem $out -Filter *.exe) {
 Get-ChildItem $out | Format-Table Name, Length
 if (-not $Publish) { return }
 
-# The sign-in that git already uses for GitHub.
-$login = "protocol=https`nhost=github.com`n`n" | git credential fill
-$token = ($login | Where-Object { $_ -like 'password=*' }) -replace '^password=', ''
 $headers = @{ Authorization = "Bearer $token"; Accept = 'application/vnd.github+json'; 'User-Agent' = 'ZipClip-release' }
 $api = "https://api.github.com/repos/$repo/releases"
 $notes = "Download **ZipClip-Setup.exe** and open it. It gets the newest version and installs it.`n`nWindows may warn about an unknown publisher. Press **More info**, then **Run anyway**."
