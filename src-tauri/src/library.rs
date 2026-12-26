@@ -1,0 +1,460 @@
+//! The local index of recordings: finding files, remembering favourites, reading details in the background.
+
+use crate::media::{self, Tools};
+use crate::win;
+use chrono::{Local, NaiveDateTime, TimeZone};
+use rusqlite::{params, Connection, OptionalExtension, Row};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::UNIX_EPOCH;
+use tauri::{AppHandle, Emitter};
+use walkdir::WalkDir;
+
+const VIDEO: &[&str] = &["mp4", "mkv", "mov"];
+const IMAGE: &[&str] = &["png", "jpg", "jpeg", "jxr", "wdp", "exr"];
+const WORKERS: usize = 3;
+
+#[derive(Serialize, Clone)]
+pub struct Item {
+    pub id: i64,
+    pub path: String,
+    pub name: String,
+    pub ext: String,
+    pub game: String,
+    pub kind: String,
+    pub size: i64,
+    pub taken: i64,
+    pub date_label: String,
+    pub time_label: String,
+    pub duration: f64,
+    pub width: i64,
+    pub height: i64,
+    pub fps: f64,
+    pub codec: String,
+    pub hdr: bool,
+    pub audio_tracks: i64,
+    pub favorite: bool,
+    /// 0 not reviewed, 1 keep, 2 delete
+    pub review: i64,
+    /// 0 waiting, 1 ready, 2 unreadable, 3 being read
+    pub status: i64,
+    pub thumb: Option<String>,
+}
+
+struct Inner {
+    db: Connection,
+    workers: usize,
+}
+
+#[derive(Clone)]
+pub struct Library {
+    inner: Arc<Mutex<Inner>>,
+    pub tools: Tools,
+    pub cache: PathBuf,
+}
+
+/// ShadowPlay names files "Game 2026.12.26 - 17.19.22.01.mp4", and Instant Replay adds ".DVR".
+fn date_from_name(stem: &str) -> Option<i64> {
+    let stem = stem.strip_suffix(".DVR").unwrap_or(stem);
+    let at = stem.len().checked_sub(24)?;
+    let stamp = stem.get(at..at + 21)?;
+    let t = NaiveDateTime::parse_from_str(stamp, "%Y.%m.%d - %H.%M.%S").ok()?;
+    Local.from_local_datetime(&t).earliest().map(|t| t.timestamp())
+}
+
+fn lower_ext(p: &Path) -> String {
+    p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
+}
+
+fn to_item(r: &Row) -> rusqlite::Result<Item> {
+    let path: String = r.get("path")?;
+    let p = Path::new(&path);
+    let taken = r.get("taken")?;
+    let (date_label, time_label) = win::date_time_labels(taken);
+    Ok(Item {
+        id: r.get("id")?,
+        name: p.file_stem().unwrap_or_default().to_string_lossy().into(),
+        ext: lower_ext(p),
+        game: r.get("game")?,
+        kind: r.get("kind")?,
+        size: r.get("size")?,
+        taken,
+        date_label,
+        time_label,
+        duration: r.get("duration")?,
+        width: r.get("width")?,
+        height: r.get("height")?,
+        fps: r.get("fps")?,
+        codec: r.get("codec")?,
+        hdr: r.get("hdr")?,
+        audio_tracks: r.get("audio_tracks")?,
+        favorite: r.get("favorite")?,
+        review: r.get("review")?,
+        status: r.get("status")?,
+        thumb: r.get("thumb")?,
+        path,
+    })
+}
+
+struct Found {
+    path: String,
+    game: String,
+    kind: &'static str,
+    size: i64,
+    mtime: i64,
+    taken: i64,
+}
+
+fn walk(root: &Path) -> (Vec<Found>, bool) {
+    let (mut found, mut complete) = (Vec::new(), true);
+    for entry in WalkDir::new(root).max_depth(6) {
+        let Ok(entry) = entry else {
+            complete = false;
+            continue;
+        };
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let ext = lower_ext(path);
+        let kind = if VIDEO.contains(&ext.as_str()) {
+            "video"
+        } else if IMAGE.contains(&ext.as_str()) {
+            "image"
+        } else {
+            continue;
+        };
+        let Ok(meta) = entry.metadata() else {
+            complete = false;
+            continue;
+        };
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let rel = path.strip_prefix(root).unwrap_or(path);
+        let game = if rel.components().count() > 1 {
+            rel.components().next().unwrap().as_os_str().to_string_lossy().into()
+        } else {
+            String::new()
+        };
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        found.push(Found {
+            path: path.to_string_lossy().into(),
+            game,
+            kind,
+            size: meta.len() as i64,
+            mtime,
+            taken: date_from_name(&stem).unwrap_or(mtime),
+        });
+    }
+    (found, complete)
+}
+
+impl Library {
+    pub fn open(db_path: &Path, cache: PathBuf, tools: Tools) -> Result<Self, String> {
+        let run = || -> rusqlite::Result<Connection> {
+            let db = Connection::open(db_path)?;
+            db.execute_batch(
+                "PRAGMA journal_mode=WAL;
+                 CREATE TABLE IF NOT EXISTS items(
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE COLLATE NOCASE, root TEXT NOT NULL,
+                    game TEXT NOT NULL, kind TEXT NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL, taken INTEGER NOT NULL,
+                    duration REAL NOT NULL DEFAULT 0, width INTEGER NOT NULL DEFAULT 0, height INTEGER NOT NULL DEFAULT 0,
+                    fps REAL NOT NULL DEFAULT 0, codec TEXT NOT NULL DEFAULT '', hdr INTEGER NOT NULL DEFAULT 0,
+                    audio_tracks INTEGER NOT NULL DEFAULT 0, favorite INTEGER NOT NULL DEFAULT 0,
+                    review INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0, thumb TEXT);
+                 UPDATE items SET status=0 WHERE status=3;",
+            )?;
+            Ok(db)
+        };
+        let db = run().map_err(|e| e.to_string())?;
+        Ok(Self { inner: Arc::new(Mutex::new(Inner { db, workers: 0 })), tools, cache })
+    }
+
+    pub fn list(&self, root: &str) -> Result<Vec<Item>, String> {
+        let inner = self.inner.lock().unwrap();
+        let run = || -> rusqlite::Result<Vec<Item>> {
+            let mut q = inner.db.prepare_cached("SELECT * FROM items WHERE root=? ORDER BY taken DESC, id DESC")?;
+            let rows = q.query_map([root], to_item)?.collect();
+            rows
+        };
+        run().map_err(|e| e.to_string())
+    }
+
+    pub fn get(&self, id: i64) -> Result<Item, String> {
+        let inner = self.inner.lock().unwrap();
+        inner.db.query_row("SELECT * FROM items WHERE id=?", [id], to_item).map_err(|e| e.to_string())
+    }
+
+    /// Compares the folder with the index. Returns true when something changed.
+    pub fn rescan(&self, app: &AppHandle, root: &str) -> Result<bool, String> {
+        let root_path = Path::new(root);
+        if !root_path.is_dir() {
+            return Err("folder-missing".into());
+        }
+        let (found, complete) = walk(root_path);
+        let mut inner = self.inner.lock().unwrap();
+        let changed = Self::sync(&mut inner.db, root, found, complete).map_err(|e| e.to_string())?;
+        for thumb in &changed.old_thumbs {
+            let _ = std::fs::remove_file(thumb);
+        }
+        while inner.workers < WORKERS {
+            inner.workers += 1;
+            let (lib, app) = (self.clone(), app.clone());
+            std::thread::spawn(move || lib.work(app));
+        }
+        Ok(changed.any)
+    }
+
+    fn sync(db: &mut Connection, root: &str, found: Vec<Found>, complete: bool) -> rusqlite::Result<Changes> {
+        let mut changes = Changes::default();
+        let tx = db.transaction()?;
+        let mut known: HashMap<String, (i64, i64, i64, Option<String>)> = {
+            let mut q = tx.prepare("SELECT path,id,size,mtime,thumb FROM items WHERE root=?")?;
+            let rows = q.query_map([root], |r| {
+                Ok((r.get::<_, String>(0)?.to_lowercase(), (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            })?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let mut new = Vec::new();
+        for f in found {
+            match known.remove(&f.path.to_lowercase()) {
+                Some((_, size, mtime, _)) if size == f.size && mtime == f.mtime => {}
+                Some((id, _, _, thumb)) => {
+                    changes.any = true;
+                    changes.old_thumbs.extend(thumb);
+                    tx.execute(
+                        "UPDATE items SET size=?, mtime=?, taken=?, status=0, thumb=NULL WHERE id=?",
+                        params![f.size, f.mtime, f.taken, id],
+                    )?;
+                }
+                None => new.push(f),
+            }
+        }
+        for f in new {
+            changes.any = true;
+            // Same size and time as a file that vanished: it was renamed or moved outside the app, so keep its favourite.
+            let moved = known.iter().find(|(_, v)| v.1 == f.size && v.2 == f.mtime).map(|(k, v)| (k.clone(), v.0));
+            if let Some((old, id)) = moved {
+                known.remove(&old);
+                tx.execute(
+                    "UPDATE items SET path=?, game=?, kind=?, taken=? WHERE id=?",
+                    params![f.path, f.game, f.kind, f.taken, id],
+                )?;
+                continue;
+            }
+            // The same file may already be indexed under a parent or child folder chosen earlier.
+            tx.execute(
+                "INSERT INTO items(path,root,game,kind,size,mtime,taken) VALUES(?1,?2,?3,?4,?5,?6,?7)
+                 ON CONFLICT(path) DO UPDATE SET root=?2, game=?3, size=?5, mtime=?6, taken=?7, status=0",
+                params![f.path, root, f.game, f.kind, f.size, f.mtime, f.taken],
+            )?;
+        }
+        if complete {
+            for (id, _, _, thumb) in known.into_values() {
+                changes.any = true;
+                changes.old_thumbs.extend(thumb);
+                tx.execute("DELETE FROM items WHERE id=?", [id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(changes)
+    }
+
+    /// Takes the newest unread file. A worker that finds nothing signs off under the same lock.
+    fn claim(&self) -> Option<Item> {
+        let mut inner = self.inner.lock().unwrap();
+        let next = inner
+            .db
+            .query_row("SELECT * FROM items WHERE status=0 ORDER BY taken DESC LIMIT 1", [], to_item)
+            .optional()
+            .ok()
+            .flatten();
+        match &next {
+            Some(i) => {
+                let _ = inner.db.execute("UPDATE items SET status=3 WHERE id=?", [i.id]);
+            }
+            None => inner.workers -= 1,
+        }
+        next
+    }
+
+    fn work(&self, app: AppHandle) {
+        while let Some(item) = self.claim() {
+            let path = Path::new(&item.path);
+            let thumb = self.cache.join(format!("{}-{}.jpg", item.id, item.size));
+            let info = media::probe(&self.tools, path);
+            let made = match (&info, item.kind.as_str()) {
+                (Ok(i), "video") => media::video_thumb(&self.tools, path, i, &thumb),
+                (Err(e), "video") => Err(e.clone()),
+                _ => media::image_to_jpeg(&self.tools, path, 480, &thumb),
+            };
+            let readable = if item.kind == "video" { info.is_ok() } else { made.is_ok() };
+            let mut info = info.unwrap_or_default();
+            if item.kind == "image" {
+                info.duration = 0.0;
+                info.fps = 0.0;
+                info.codec = item.ext.clone();
+                if let ("jxr" | "wdp", Ok((w, h, hdr))) = (item.ext.as_str(), crate::jxr::describe(path)) {
+                    (info.width, info.height, info.hdr) = (w as i64, h as i64, hdr);
+                }
+            }
+            let thumb = made.is_ok().then(|| thumb.to_string_lossy().to_string());
+            {
+                let inner = self.inner.lock().unwrap();
+                // "status=3" skips the write if the file changed again while it was being read.
+                let _ = inner.db.execute(
+                    "UPDATE items SET duration=?,width=?,height=?,fps=?,codec=?,hdr=?,audio_tracks=?,status=?,thumb=? WHERE id=? AND status=3",
+                    params![info.duration, info.width, info.height, info.fps, info.codec, info.hdr, info.audio_tracks,
+                            if readable { 1 } else { 2 }, thumb, item.id],
+                );
+            }
+            if let Ok(done) = self.get(item.id) {
+                let _ = app.emit("item", done);
+            }
+        }
+    }
+
+    pub fn set_flag(&self, ids: &[i64], column: Flag, value: i64) -> Result<(), String> {
+        let sql = match column {
+            Flag::Favorite => "UPDATE items SET favorite=? WHERE id=?",
+            Flag::Review => "UPDATE items SET review=? WHERE id=?",
+        };
+        let inner = self.inner.lock().unwrap();
+        for id in ids {
+            inner.db.execute(sql, [value, *id]).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn rename(&self, id: i64, name: &str) -> Result<Item, String> {
+        let item = self.get(id)?;
+        let name = name.trim().trim_end_matches('.');
+        if !valid_name(name) {
+            return Err("bad-name".into());
+        }
+        let from = Path::new(&item.path);
+        let ext = from.extension().unwrap_or_default().to_string_lossy();
+        let to = from.with_file_name(format!("{name}.{ext}"));
+        if to == from {
+            return Ok(item);
+        }
+        let same_file = to.to_string_lossy().to_lowercase() == item.path.to_lowercase();
+        if to.exists() && !same_file {
+            return Err("name-taken".into());
+        }
+        let inner = self.inner.lock().unwrap();
+        win::rename_no_replace(from, &to)?;
+        inner
+            .db
+            .execute("UPDATE items SET path=? WHERE id=?", params![to.to_string_lossy(), id])
+            .map_err(|e| e.to_string())?;
+        drop(inner);
+        self.get(id)
+    }
+
+    /// Moves files to the Recycle Bin and returns the ids that are really gone. Favourites are refused.
+    pub fn recycle(&self, owner: isize, ids: &[i64]) -> Result<Vec<i64>, String> {
+        let items: Vec<Item> = ids.iter().filter_map(|id| self.get(*id).ok()).filter(|i| !i.favorite).collect();
+        if items.is_empty() {
+            return Ok(Vec::new());
+        }
+        let result = win::recycle(owner, items.iter().map(|i| PathBuf::from(&i.path)).collect());
+        let gone: Vec<&Item> = items.iter().filter(|i| !Path::new(&i.path).exists()).collect();
+        if gone.is_empty() {
+            result?;
+        }
+        let inner = self.inner.lock().unwrap();
+        for i in &gone {
+            let _ = inner.db.execute("DELETE FROM items WHERE id=?", [i.id]);
+            if let Some(t) = &i.thumb {
+                let _ = std::fs::remove_file(t);
+            }
+        }
+        Ok(gone.iter().map(|i| i.id).collect())
+    }
+}
+
+#[derive(Default)]
+struct Changes {
+    any: bool,
+    old_thumbs: Vec<String>,
+}
+
+pub enum Flag {
+    Favorite,
+    Review,
+}
+
+fn valid_name(name: &str) -> bool {
+    const RESERVED: &[&str] = &["con", "prn", "aux", "nul"];
+    let base = name.split('.').next().unwrap_or("").trim().to_lowercase();
+    let device = RESERVED.contains(&base.as_str())
+        || (base.len() == 4 && (base.starts_with("com") || base.starts_with("lpt")) && base.ends_with(|c: char| c.is_ascii_digit()));
+    !name.is_empty()
+        && name.chars().count() <= 150
+        && !device
+        && !name.chars().any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn found(path: &str, size: i64) -> Found {
+        Found { path: path.into(), game: "G".into(), kind: "video", size, mtime: 5, taken: 5 }
+    }
+
+    fn library() -> Library {
+        Library::open(Path::new(":memory:"), PathBuf::new(), Tools::new(PathBuf::new())).unwrap()
+    }
+
+    fn sync(lib: &Library, files: Vec<Found>, complete: bool) {
+        Library::sync(&mut lib.inner.lock().unwrap().db, "R", files, complete).unwrap();
+    }
+
+    #[test]
+    fn reads_the_date_from_shadowplay_names() {
+        let t = date_from_name("Desktop 2026.12.26 - 17.19.22.01").unwrap();
+        assert_eq!(Local.timestamp_opt(t, 0).unwrap().format("%Y-%m-%d %H:%M:%S").to_string(), "2026-12-26 17:19:22");
+        assert_eq!(date_from_name("Desktop 2026.12.26 - 17.19.22.01.DVR"), Some(t));
+        assert_eq!(date_from_name("my favourite win"), None);
+        assert_eq!(date_from_name("моят любим клип от вчера вечерта"), None);
+    }
+
+    #[test]
+    fn refuses_names_windows_cannot_store() {
+        for bad in ["", "a/b", "what?", "CON", "com1", "x:y"] {
+            assert!(!valid_name(bad), "{bad}");
+        }
+        for good in ["Best win", "Моят клип", "v1.2", "console"] {
+            assert!(valid_name(good), "{good}");
+        }
+    }
+
+    #[test]
+    fn favourite_survives_a_rename_made_outside_the_app() {
+        let lib = library();
+        sync(&lib, vec![found("a.mp4", 10), found("b.mp4", 20)], true);
+        let id = lib.list("R").unwrap().iter().find(|i| i.path == "a.mp4").unwrap().id;
+        lib.set_flag(&[id], Flag::Favorite, 1).unwrap();
+        sync(&lib, vec![found("renamed.mp4", 10), found("b.mp4", 20)], true);
+        let item = lib.get(id).unwrap();
+        assert!(item.favorite && item.path == "renamed.mp4");
+    }
+
+    #[test]
+    fn an_incomplete_scan_does_not_forget_files() {
+        let lib = library();
+        sync(&lib, vec![found("a.mp4", 10)], true);
+        sync(&lib, vec![], false);
+        assert_eq!(lib.list("R").unwrap().len(), 1);
+        sync(&lib, vec![], true);
+        assert_eq!(lib.list("R").unwrap().len(), 0);
+    }
+}
