@@ -1,6 +1,7 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { Check, RefreshCw } from "@lucide/svelte";
+  import Codecs from "./Codecs.svelte";
   import { app, installUpdate, saveSettings, toast } from "./lib/app.svelte";
   import { clipsFolder, pickClipsFolder, pickFolder } from "./lib/folder";
   import { job } from "./lib/job.svelte";
@@ -79,6 +80,10 @@
       {/each}
       <label class={["btn", { on: custom }]}><input type="color" value={custom ?? app.settings.accent ?? app.windowsAccent} onchange={(e) => saveSettings({ accent: e.currentTarget.value })} />{t("accentCustom")}</label>
     </div>
+  </div>
+  <div class="row">
+    <h2>{t("codecs")}</h2>
+    <Codecs />
   </div>
   <div class="row">
     <h2>{t("updates")}</h2>

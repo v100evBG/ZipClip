@@ -145,7 +145,7 @@
         {#if editable}{#key item.id}<ExportPanel {item} {start} {end} bind:volume bind:mic {shortName} />{/key}
         {:else if item.kind === "image"}
           <div class="picture">
-            <SendBox path={item.path} title={t("dragPicture")} note={f.size(item.size)} thumb={item.thumb} />
+            <SendBox path={item.path} title={t("dragMe")} note={f.size(item.size)} thumb={item.thumb} />
             {#if isHdrPicture(item)}
               <button class="btn primary big" onclick={() => picture(t("sJpeg"))}><Download size={18} />{t("saveJpeg")}</button>
               <p class="dim">{t("jpegNote")}</p>

@@ -2,15 +2,17 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { t, updateError } from "./i18n";
 import { applyTheme } from "./theme";
-import type { Item, Link, Settings, View } from "./types";
+import type { Codecs, Item, Link, Settings, View } from "./types";
 
 class App {
   ready = $state(false);
-  settings = $state<Settings>({ folder: null, lang: "en", theme: "system", accent: null, clips_folder: null, discord: "free", autoplay: true, check_updates: true, update_repo: "" });
+  settings = $state<Settings>({ folder: null, lang: "en", theme: "system", accent: null, clips_folder: null, discord: "free", autoplay: true, check_updates: true, update_repo: "", codecs_checked: false });
   suggested = $state<string | null>(null);
   defaultClips = $state("");
   version = $state("");
   updateKey = $state(false);
+  codecs = $state<Codecs | null>(null);
+  missingCodecs = $derived((["h264", "hevc", "av1"] as const).filter((c) => this.codecs && !this.codecs[c]));
   windowsAccent = $state("#0078d4");
   region = $state("en-US");
   /** Replaced as a whole and never changed in place: watching every field of every clip made big libraries slow. */
@@ -92,11 +94,14 @@ export async function start() {
     }, 150);
   });
   app.ready = true;
+  findCodecs();
   loadLinks();
   addEventListener("focus", async () => {
     app.windowsAccent = (await invoke<string | null>("windows_accent")) ?? app.windowsAccent;
     paint();
     refresh();
+    // Coming back from installing one: see if it is there now.
+    if (app.missingCodecs.length) findCodecs();
   });
   if (app.settings.check_updates) {
     invoke<string | null>("check_updates")
@@ -106,6 +111,8 @@ export async function start() {
   setInterval(() => { if (!document.hidden) refresh(); }, 60_000);
   await refresh();
 }
+
+const findCodecs = () => invoke<Codecs>("installed_codecs").then((c) => (app.codecs = c)).catch(() => {});
 
 /** ZipClip closes, and Setup opens the new version. */
 export const installUpdate = () => invoke("install_update").catch((e) => toast(updateError(e)));

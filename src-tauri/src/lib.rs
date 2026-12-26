@@ -1,3 +1,4 @@
+mod codecs;
 mod export;
 mod jxr;
 mod library;
@@ -36,6 +37,8 @@ struct Settings {
     check_updates: bool,
     /// Another GitHub repository to get updates from. Empty uses the official one.
     update_repo: String,
+    /// The question about missing video formats was already shown.
+    codecs_checked: bool,
 }
 
 impl Default for Settings {
@@ -50,6 +53,7 @@ impl Default for Settings {
             autoplay: true,
             check_updates: true,
             update_repo: String::new(),
+            codecs_checked: false,
         }
     }
 }
@@ -250,6 +254,16 @@ fn show_in_folder(state: State<App>, id: i64) -> Res<()> {
 #[tauri::command(async)]
 fn open_recycle_bin() -> Res<()> {
     std::process::Command::new("explorer.exe").arg("shell:RecycleBinFolder").spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn installed_codecs() -> codecs::Codecs {
+    codecs::installed()
+}
+
+#[tauri::command(async)]
+fn open_codec_page(name: String) -> Res<()> {
+    win::open(codecs::page(&name).ok_or("unknown format")?)
 }
 
 /// Path of a picture the page can show. HDR formats are converted once and cached.
@@ -609,7 +623,7 @@ pub fn run() {
             startup, windows_accent, save_settings, list_items, rescan, set_favorite, set_review, rename_item,
             recycle_items, show_in_folder, open_recycle_bin, viewable_image, preview_start, preview_read, preview_stop,
             strip_frame, plan_export, export_clip, share_item, cancel_job, save_picture, list_links, delete_link, show_made, copy_text, copy_file, undo_recycle,
-            disk_space, microphone, check_updates, set_update_key, install_update
+            disk_space, microphone, check_updates, set_update_key, install_update, installed_codecs, open_codec_page
         ])
         .build(tauri::generate_context!())
         .expect("the app could not start")

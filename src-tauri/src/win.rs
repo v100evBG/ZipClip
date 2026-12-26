@@ -170,6 +170,19 @@ pub fn set_secret(value: &str) -> Result<(), String> {
     }
 }
 
+/// Windows' build number, such as 26200 for Windows 11 25H2.
+pub fn build() -> u32 {
+    let key = RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE).open_subkey_with_flags(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", KEY_READ);
+    key.and_then(|k| k.get_value::<String, _>("CurrentBuildNumber")).ok().and_then(|b| b.parse().ok()).unwrap_or(0)
+}
+
+/// Opens an address such as a Store page. Handing it to explorer.exe fails when it contains "=".
+pub fn open(address: &str) -> Result<(), String> {
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let done = unsafe { ShellExecuteW(None, windows::core::w!("open"), &HSTRING::from(address), None, None, SW_SHOWNORMAL) };
+    if done.0 as isize > 32 { Ok(()) } else { Err(windows::core::Error::from_win32().message()) }
+}
+
 pub fn show_in_folder(path: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     std::process::Command::new("explorer.exe")

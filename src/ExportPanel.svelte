@@ -49,7 +49,7 @@
 
 <section>
   <div class="choices">
-  <SendBox path={item.path} title={t("dragOriginal")} note={t(item.size <= limits.discord * 1_000_000 ? "fitsDiscord" : "tooBigDiscord", { size: size(item.size) })} thumb={item.thumb} />
+  <SendBox path={item.path} title={t("dragMe")} note={t(item.size <= limits.discord * 1_000_000 ? "fitsDiscord" : "tooBigDiscord", { size: size(item.size) })} thumb={item.thumb} />
   <fieldset>
     <legend>{t("howBig")}</legend>
     {@render option("original", t("origQuality"), choice === "original" && summary ? t("about", { size: size(summary.bytes) }) : "")}

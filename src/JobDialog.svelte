@@ -1,9 +1,10 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { CircleAlert, CircleCheck, FolderOpen, Link, X } from "@lucide/svelte";
+  import { app } from "./lib/app.svelte";
   import { size } from "./lib/format";
   import { t } from "./lib/i18n";
-  import { job, begin } from "./lib/job.svelte";
+  import { ask, begin, job } from "./lib/job.svelte";
   import SendBox from "./SendBox.svelte";
 
   let box: HTMLDialogElement, copied = $state(false);
@@ -22,6 +23,17 @@
   function submit(e: SubmitEvent) {
     e.preventDefault();
     begin();
+  }
+  /** The finished file in the library, once it has been read. */
+  let made = $derived(job.result?.path ? app.items.find((i) => i.path === job.result!.path) : undefined);
+  const share = () => ask("link", { item: made!, options: {}, trimmed: false, summary: null });
+  /** A new clip opens right away. A saved frame doesn't, so more can be taken from the same video. */
+  function finish() {
+    job.open = false;
+    if (!made || made.kind !== "video" || made.id === app.viewer?.id) return;
+    const ids = (app.viewer?.ids ?? []).filter((i) => i !== made!.id);
+    ids.splice(ids.indexOf(app.viewer?.id ?? -1) + 1, 0, made.id);
+    app.viewer = { ids, id: made.id };
   }
   async function copy() {
     await invoke("copy_text", { text: job.result!.url });
@@ -72,9 +84,11 @@
     {/if}
     <div class="row">
       {#if job.result?.url}<button class="btn big" onclick={copy}><Link size={17} />{t(copied ? "copied" : "copyAgain")}</button>
-      {:else if job.result?.path}<button class="btn big" onclick={() => invoke("show_made", { path: job.result!.path })}><FolderOpen size={17} />{t("showInFolder")}</button>{/if}
-      <button class="btn primary big" onclick={() => (job.open = false)}>{t("done")}</button>
+      {:else if job.result?.path}<button class="btn big" onclick={() => invoke("show_made", { path: job.result!.path })}><FolderOpen size={17} />{t("showInFolder")}</button>
+        <button class="btn big" disabled={made?.status !== 1} onclick={share}><Link size={17} />{t("getLink")}</button>{/if}
+      <button class={["btn primary big", { wide: job.result?.path }]} onclick={finish}>{t("done")}</button>
     </div>
+    {#if job.result?.path}<p class="dim note">{t("linkNote")}</p>{/if}
   {/if}
 </dialog>
 
@@ -91,6 +105,8 @@
   label input { font-weight: 400; min-height: 40px; }
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
   .btn.big { padding: 0 10px; }
+  .wide { grid-column: 1 / -1; order: 1; }
+  .note { margin-top: 10px; font-size: 13px; }
   .ok, .ok :global(svg) { color: var(--ok); }
   .bad { color: var(--bad); }
   .bad:empty { display: none; }

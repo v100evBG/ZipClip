@@ -4,6 +4,7 @@
   import { t } from "./lib/i18n";
   import { job } from "./lib/job.svelte";
   import type { View } from "./lib/types";
+  import CodecDialog from "./CodecDialog.svelte";
   import JobDialog from "./JobDialog.svelte";
   import Links from "./Links.svelte";
   import Library from "./Library.svelte";
@@ -85,7 +86,7 @@
   {/if}
 {/if}
 
-{#if app.ready}<JobDialog />{/if}
+{#if app.ready}<JobDialog /><CodecDialog />{/if}
 
 <style>
   .shell { height: 100%; display: grid; grid-template-columns: 192px 1fr; }
