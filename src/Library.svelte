@@ -1,12 +1,15 @@
 <script lang="ts">
-  import { SlidersHorizontal, Star } from "@lucide/svelte";
+  import { Scissors, Search, SlidersHorizontal, Star, X } from "@lucide/svelte";
   import { app, setFavorite } from "./lib/app.svelte";
   import * as f from "./lib/format";
   import { t, type Key } from "./lib/i18n";
   import type { Item } from "./lib/types";
   import Thumb from "./Thumb.svelte";
+  import Virtual from "./Virtual.svelte";
 
   const none = { size: "", length: "", resolution: "", codec: "" };
+  const GAP = 14, SIDE = 20;
+  let search = $state(""), from = $state(""), searchBox = $state<HTMLInputElement>(), width = $state(0);
   let game = $state(""), kind = $state(""), sort = $state("newest"), group = $state("gDay");
   let favorites = $state(false), more = $state(false), extra = $state({ ...none });
 
@@ -26,11 +29,18 @@
   let games = $derived(uniq(app.items.map(f.game)));
   let resolutions = $derived(uniq(app.items.map(f.resolution)));
   let codecs = $derived(uniq(app.items.map(f.codec)));
-  let filtering = $derived(!!(game || kind || favorites || Object.values(extra).some(Boolean)));
+  let filtering = $derived(!!(search.trim() || from || game || kind || favorites || Object.values(extra).some(Boolean)));
 
+  /** Every word has to appear in the name, game or date, in any order. */
+  let words = $derived(search.toLowerCase().split(/\s+/).filter(Boolean));
+  const matches = (i: Item) => {
+    const text = `${i.name} ${f.game(i)} ${i.date_label} ${f.day(i)} ${f.month(i)}`.toLowerCase();
+    return words.every((w) => text.includes(w));
+  };
   let shown = $derived(
     app.items
       .filter((i) =>
+        (!words.length || matches(i)) && (!from || f.isClip(i) === (from === "clips")) &&
         (!game || f.game(i) === game) && (!kind || i.kind === kind) && (!favorites || i.favorite) &&
         (!extra.size || f.sizeKey(i) === extra.size) &&
         (!extra.length || (i.kind === "video" && f.lengthKey(i) === extra.length)) &&
@@ -49,8 +59,26 @@
   });
   let order = $derived(sections.flatMap(([, list]) => list.map((i) => i.id)));
 
+  // The grid is laid out here instead of in CSS, so the list knows its height without drawing every clip.
+  let columns = $derived(Math.max(1, Math.floor((width - SIDE * 2 + GAP) / (205 + GAP))));
+  let rowHeight = $derived(Math.ceil((((width - SIDE * 2 - GAP * (columns - 1)) / columns) * 9) / 16) + 66);
+  type Line = { key: string; height: number; title?: string; items: Item[] };
+  let lines = $derived.by(() => {
+    const out: Line[] = [];
+    for (const [title, list] of sections) {
+      out.push({ key: `t ${title}`, height: title ? 50 : 18, title, items: [] });
+      for (let i = 0; i < list.length; i += columns) out.push({ key: `r ${title} ${list[i].id}`, height: rowHeight, items: list.slice(i, i + columns) });
+    }
+    return out;
+  });
+
+  function find(e: KeyboardEvent) {
+    if (!e.ctrlKey || e.key.toLowerCase() !== "f" || app.viewer) return;
+    e.preventDefault();
+    searchBox?.select();
+  }
   function clear() {
-    game = kind = "";
+    search = from = game = kind = "";
     favorites = false;
     extra = { ...none };
   }
@@ -65,6 +93,16 @@
 
 <div class="lib">
   <header>
+    <label class="search"><Search size={16} />
+      <input type="text" bind:this={searchBox} bind:value={search} placeholder={t("search")} aria-label={t("search")} spellcheck="false" onkeydown={(e) => e.key === "Escape" && (search = "")} />
+      {#if search}<button aria-label={t("clearSearch")} title={t("clearSearch")} onclick={() => { search = ""; searchBox?.focus(); }}><X size={15} /></button>{/if}
+    </label>
+    <div class="source">
+      {#each [["", "sourceAll"], ["recordings", "sourceRec"], ["clips", "sourceClips"]] as const as [value, label] (value)}
+        <button class={["btn", { on: from === value }]} aria-pressed={from === value} onclick={() => (from = value)}>{t(label)}</button>
+      {/each}
+    </div>
+    <i class="break"></i>
     <select class={{ on: game }} bind:value={game} aria-label={t("game")}><option value="">{t("allGames")}</option>{@render names(games)}</select>
     <select class={{ on: kind }} bind:value={kind} aria-label={t("showOnly")}>
       <option value="">{t("everything")}</option><option value="video">{t("videos")}</option><option value="image">{t("images")}</option>
@@ -83,38 +121,42 @@
     {/if}
   </header>
 
-  <div class="scroll">
-    {#each sections as [title, list] (title)}
-      <section style:contain-intrinsic-size="auto {Math.ceil(list.length / 4) * 210 + 50}px">
-        {#if title}<h2>{title}</h2>{/if}
-        <div class="grid">
-          {#each list as item (item.id)}
-            <div class="card">
-              <button class="open" onclick={() => (app.viewer = { ids: order, id: item.id })} aria-label="{f.label(item)}, {f.day(item)} {item.time_label}">
-                <Thumb {item} />
-                <strong>{f.label(item)}</strong>
-                <span class="dim num">{group === "gDay" ? item.time_label : f.day(item)}, {f.size(item.size)}</span>
-              </button>
-              <button class={["star", { fav: item.favorite }]} title={t(item.favorite ? "removeFavorite" : "addFavorite")} aria-label={t(item.favorite ? "removeFavorite" : "addFavorite")} onclick={() => setFavorite(item, !item.favorite)}>
-                <Star size={17} fill={item.favorite ? "currentColor" : "none"} />
-              </button>
-            </div>
-          {/each}
-        </div>
-      </section>
-    {:else}
-      {#if app.loaded}
-        <div class="empty">
-          {#if filtering}
-            <h1>{t("noMatch")}</h1><button class="btn" onclick={clear}>{t("clearFilters")}</button>
+  <div class="list">
+    {#if shown.length}
+      <Virtual rows={lines} bind:width>
+        {#snippet row(line)}
+          {#if line.title !== undefined}<h2 style:height="{line.height}px">{line.title}</h2>
           {:else}
-            <h1>{t("emptyTitle")}</h1><p class="dim">{t("emptyText")}</p>
+            <div class="grid" style:height="{line.height}px" style:grid-template-columns="repeat({columns}, minmax(0, 1fr))">
+              {#each line.items as item (item.id)}
+                <div class="card">
+                  <button class="open" onclick={() => (app.viewer = { ids: order, id: item.id })} aria-label="{f.label(item)}, {f.day(item)} {item.time_label}">
+                    <Thumb {item}>{#if f.isClip(item)}<span class="tag"><Scissors size={12} />{t("clip")}</span>{/if}</Thumb>
+                    <strong>{f.label(item)}</strong>
+                    <span class="dim num">{group === "gDay" ? item.time_label : f.day(item)}, {f.size(item.size)}</span>
+                  </button>
+                  <button class={["star", { fav: item.favorite }]} title={t(item.favorite ? "removeFavorite" : "addFavorite")} aria-label={t(item.favorite ? "removeFavorite" : "addFavorite")} onclick={() => setFavorite(item, !item.favorite)}>
+                    <Star size={17} fill={item.favorite ? "currentColor" : "none"} />
+                  </button>
+                </div>
+              {/each}
+            </div>
           {/if}
-        </div>
-      {/if}
-    {/each}
+        {/snippet}
+      </Virtual>
+    {:else if app.loaded}
+      <div class="empty">
+        {#if filtering}
+          <h1>{t("noMatch")}</h1><button class="btn" onclick={clear}>{t("clearFilters")}</button>
+        {:else}
+          <h1>{t("emptyTitle")}</h1><p class="dim">{t("emptyText")}</p>
+        {/if}
+      </div>
+    {/if}
   </div>
 </div>
+
+<svelte:window onkeydown={find} />
 
 <style>
   .lib { height: 100%; display: flex; flex-direction: column; }
@@ -122,10 +164,22 @@
   select.on { background: var(--accent-soft); border-color: var(--accent-line); }
   .more { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 14px; padding-top: 4px; }
   .more label { display: grid; gap: 4px; font-size: 13px; }
-  .scroll { flex: 1; overflow-y: auto; padding: 4px 20px 24px; }
-  section { content-visibility: auto; padding-top: 18px; }
-  h2 { margin-bottom: 10px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(205px, 1fr)); gap: 18px 14px; }
+  .search { flex: 1; min-width: 200px; max-width: 420px; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 4px 0 11px; border: 1px solid var(--ctl-line); border-radius: 7px; background: var(--ctl); }
+  .search:focus-within { border-color: var(--accent-line); box-shadow: inset 0 0 0 1px var(--accent-line); }
+  .search input { flex: 1; min-width: 0; min-height: 0; padding: 0; border: 0; background: none; outline: none; }
+  .search :global(svg) { color: var(--dim); }
+  .search button { width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: none; }
+  .search button:hover { background: var(--hover); }
+  .source { display: flex; margin-left: auto; isolation: isolate; }
+  .source .btn { border-radius: 0; margin-left: -1px; }
+  .source .btn.on { position: relative; z-index: 1; }
+  .source .btn:first-child { border-radius: 7px 0 0 7px; }
+  .source .btn:last-child { border-radius: 0 7px 7px 0; }
+  .break { flex-basis: 100%; }
+  .list { flex: 1; min-height: 0; }
+  h2 { padding: 18px 20px 0; }
+  .grid { display: grid; gap: 14px; padding: 0 20px; align-content: start; }
+  .tag { position: absolute; left: 6px; bottom: 6px; display: flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 4px; background: rgb(0 0 0 / 0.78); color: #fff; font-size: 12px; }
   .card { position: relative; min-width: 0; }
   .open { display: grid; width: 100%; padding: 0; border: 0; background: none; text-align: left; border-radius: 7px; }
   .open strong { font-weight: 600; margin-top: 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

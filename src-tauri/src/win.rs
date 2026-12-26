@@ -99,6 +99,91 @@ pub fn rename_no_replace(from: &Path, to: &Path) -> Result<(), String> {
     unsafe { MoveFileW(&HSTRING::from(from.as_os_str()), &HSTRING::from(to.as_os_str())) }.map_err(|e| e.message())
 }
 
+/// Puts deleted files back where they were. Returns how many came back.
+/// Each file in the bin ($R...) has a note beside it ($I...) with its old path and when it was deleted.
+pub fn restore(paths: &[PathBuf]) -> usize {
+    paths.iter().filter(|p| restore_one(p).is_some()).count()
+}
+
+fn restore_one(original: &Path) -> Option<()> {
+    let drive = original.components().next()?.as_os_str().to_string_lossy().to_string();
+    let wanted = original.to_string_lossy().to_lowercase();
+    let mut newest: Option<(u64, PathBuf)> = None;
+    // Other people's bins on the same drive can't be opened and are skipped.
+    for bin in std::fs::read_dir(format!("{drive}\\$Recycle.Bin")).ok()?.flatten() {
+        for note in std::fs::read_dir(bin.path()).into_iter().flatten().flatten() {
+            if !note.file_name().to_string_lossy().starts_with("$I") {
+                continue;
+            }
+            let Some((path, when)) = std::fs::read(note.path()).ok().and_then(|b| read_bin_note(&b)) else { continue };
+            if path.to_lowercase() == wanted && newest.as_ref().is_none_or(|(w, _)| when > *w) {
+                newest = Some((when, note.path()));
+            }
+        }
+    }
+    let note = newest?.1;
+    let file = note.with_file_name(note.file_name()?.to_string_lossy().replacen("$I", "$R", 1));
+    let _ = std::fs::create_dir_all(original.parent()?);
+    rename_no_replace(&file, original).ok()?;
+    let _ = std::fs::remove_file(note);
+    Some(())
+}
+
+/// The old path and deletion time from a Recycle Bin note, in the format used since Windows 10.
+fn read_bin_note(b: &[u8]) -> Option<(String, u64)> {
+    let number = |at: usize| Some(u64::from_le_bytes(b.get(at..at + 8)?.try_into().ok()?));
+    if number(0)? != 2 {
+        return None;
+    }
+    let text: Vec<u16> = b.get(28..)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
+    Some((String::from_utf16_lossy(&text), number(16)?))
+}
+
+/// Free and total bytes on the drive that holds `folder`.
+pub fn disk_space(folder: &Path) -> Option<(u64, u64)> {
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let (mut free, mut total) = (0, 0);
+    unsafe { GetDiskFreeSpaceExW(&HSTRING::from(folder.as_os_str()), Some(&mut free), Some(&mut total), None) }.ok()?;
+    Some((free, total))
+}
+
+const SECRET: &str = "ZipClip update key";
+
+/// Keeps the update key in Windows Credential Manager, never in a file. Empty removes it.
+pub fn set_secret(value: &str) -> Result<(), String> {
+    use windows::core::PWSTR;
+    use windows::Win32::Security::Credentials::*;
+    let mut name: Vec<u16> = SECRET.encode_utf16().chain([0]).collect();
+    unsafe {
+        if value.is_empty() {
+            let _ = CredDeleteW(PCWSTR(name.as_ptr()), CRED_TYPE_GENERIC, None);
+            return Ok(());
+        }
+        let mut blob = value.as_bytes().to_vec();
+        let cred = CREDENTIALW {
+            Type: CRED_TYPE_GENERIC,
+            TargetName: PWSTR(name.as_mut_ptr()),
+            CredentialBlobSize: blob.len() as u32,
+            CredentialBlob: blob.as_mut_ptr(),
+            Persist: CRED_PERSIST_LOCAL_MACHINE,
+            ..Default::default()
+        };
+        CredWriteW(&cred, 0).map_err(|e| e.message())
+    }
+}
+
+pub fn secret() -> Option<String> {
+    use windows::Win32::Security::Credentials::*;
+    let mut found = std::ptr::null_mut();
+    unsafe {
+        CredReadW(&HSTRING::from(SECRET), CRED_TYPE_GENERIC, None, &mut found).ok()?;
+        let c = &*found;
+        let text = String::from_utf8(std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize).to_vec()).ok();
+        CredFree(found as _);
+        text
+    }
+}
+
 pub fn show_in_folder(path: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     std::process::Command::new("explorer.exe")
@@ -109,12 +194,24 @@ pub fn show_in_folder(path: &Path) -> Result<(), String> {
 }
 
 pub fn copy_text(text: &str) -> Result<(), String> {
+    const CF_UNICODETEXT: u32 = 13;
+    copy(CF_UNICODETEXT, &text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<u8>>())
+}
+
+/// Copies the file itself, like Ctrl+C in Explorer, so it can be pasted into a chat.
+pub fn copy_file(path: &Path) -> Result<(), String> {
+    const CF_HDROP: u32 = 15;
+    // A DROPFILES header (where the list starts, a point, a flag, "wide characters"), then the paths, then an empty one.
+    let mut data: Vec<u8> = [20u32, 0, 0, 0, 1].iter().flat_map(|v| v.to_le_bytes()).collect();
+    data.extend(path.to_string_lossy().encode_utf16().chain([0, 0]).flat_map(u16::to_le_bytes));
+    copy(CF_HDROP, &data)
+}
+
+fn copy(format: u32, data: &[u8]) -> Result<(), String> {
     use windows::Win32::Foundation::{GlobalFree, HANDLE};
     use windows::Win32::System::DataExchange::*;
     use windows::Win32::System::Memory::*;
-    const CF_UNICODETEXT: u32 = 13;
-    let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
-    // Safety: the block is sized for `wide`, and Windows owns it once SetClipboardData succeeds.
+    // Safety: the block is sized for `data`, and Windows owns it once SetClipboardData succeeds.
     unsafe {
         // Another program may hold the clipboard for a moment.
         let open = (0..10).any(|_| OpenClipboard(None).is_ok() || { std::thread::sleep(std::time::Duration::from_millis(30)); false });
@@ -123,14 +220,35 @@ pub fn copy_text(text: &str) -> Result<(), String> {
         }
         let result = (|| {
             EmptyClipboard()?;
-            let block = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2)?;
-            std::ptr::copy_nonoverlapping(wide.as_ptr(), GlobalLock(block) as *mut u16, wide.len());
+            let block = GlobalAlloc(GMEM_MOVEABLE, data.len())?;
+            std::ptr::copy_nonoverlapping(data.as_ptr(), GlobalLock(block) as *mut u8, data.len());
             let _ = GlobalUnlock(block);
-            SetClipboardData(CF_UNICODETEXT, Some(HANDLE(block.0))).inspect_err(|_| {
+            SetClipboardData(format, Some(HANDLE(block.0))).inspect_err(|_| {
                 let _ = GlobalFree(Some(block));
             })
         })();
         let _ = CloseClipboard();
         result.map(|_| ()).map_err(|e| e.message())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_deleted_file_can_be_put_back() {
+        let file = std::env::temp_dir().join("zipclip undo тест.txt");
+        std::fs::write(&file, "first").unwrap();
+        recycle(0, vec![file.clone()]).unwrap();
+        std::fs::write(&file, "second").unwrap();
+        recycle(0, vec![file.clone()]).unwrap();
+        assert!(!file.exists());
+        assert_eq!(restore(&[file.clone()]), 1);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "second", "the latest one comes back");
+        std::fs::remove_file(&file).unwrap();
+        // Leave the bin as it was.
+        assert_eq!(restore(&[file.clone()]), 1);
+        std::fs::remove_file(&file).unwrap();
     }
 }

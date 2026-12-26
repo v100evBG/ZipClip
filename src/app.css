@@ -42,9 +42,16 @@ svg { flex: none; }
 .btn.plain.on { background: var(--accent-soft); }
 .btn.big { min-height: 46px; padding: 0 22px; font-size: 15px; }
 
-select, input[type="text"] { min-height: 36px; border: 1px solid var(--ctl-line); border-radius: 7px; background: var(--ctl); padding: 0 10px; }
+select, input[type="text"], input[type="password"] { min-height: 36px; border: 1px solid var(--ctl-line); border-radius: 7px; background: var(--ctl); padding: 0 10px; }
 input[type="text"] { user-select: text; -webkit-user-select: text; }
-input[type="checkbox"], input[type="range"] { accent-color: var(--accent-line); }
+input[type="checkbox"] { accent-color: var(--accent-line); }
+input[type="range"] { appearance: none; height: 20px; margin: 0; background: none; --from: var(--accent-line); --rest: var(--ctl-line); --knob: var(--accent-line); }
+input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--from) var(--at, 0%), color-mix(in srgb, var(--rest) 55%, transparent) var(--at, 0%)); }
+input[type="range"]::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: var(--knob); }
+
+progress { width: 100%; height: 8px; border: 0; border-radius: 4px; overflow: hidden; appearance: none; }
+progress::-webkit-progress-bar { background: var(--hover); }
+progress::-webkit-progress-value { background: var(--accent-line); transition: width 200ms linear; }
 
 .thumb { position: relative; aspect-ratio: 16 / 9; border-radius: 7px; overflow: hidden; background: var(--hover); display: grid; place-items: center; color: var(--dim); }
 .thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }

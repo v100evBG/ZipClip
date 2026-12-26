@@ -1,23 +1,29 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { t } from "./i18n";
 import { applyTheme } from "./theme";
 import type { Item, Link, Settings, View } from "./types";
 
-export const app = $state({
-  ready: false,
-  settings: { folder: null, lang: "en", theme: "system", accent: null } as Settings,
-  suggested: null as string | null,
-  windowsAccent: "#0078d4",
-  region: "en-US",
-  items: [] as Item[],
-  loaded: false,
-  missing: false,
-  links: [] as Link[],
-  view: "library" as View,
+class App {
+  ready = $state(false);
+  settings = $state<Settings>({ folder: null, lang: "en", theme: "system", accent: null, clips_folder: null, discord: "free", autoplay: true, check_updates: true, update_repo: "" });
+  suggested = $state<string | null>(null);
+  defaultClips = $state("");
+  version = $state("");
+  updateKey = $state(false);
+  windowsAccent = $state("#0078d4");
+  region = $state("en-US");
+  /** Replaced as a whole and never changed in place: watching every field of every clip made big libraries slow. */
+  items = $state.raw<Item[]>([]);
+  loaded = $state(false);
+  missing = $state(false);
+  links = $state.raw<Link[]>([]);
+  view = $state<View>("library");
   /** Files the open viewer steps through, and which one is showing. */
-  viewer: null as { ids: number[]; id: number } | null,
-  toast: null as { text: string; action?: { label: string; run: () => void } } | null,
-});
+  viewer = $state.raw<{ ids: number[]; id: number } | null>(null);
+  toast = $state.raw<{ text: string; action?: { label: string; run: () => void } } | null>(null);
+}
+export const app = new App();
 
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 
@@ -28,7 +34,7 @@ export function paint() {
 }
 
 export async function saveSettings(change: Partial<Settings>) {
-  const folderChanged = change.folder !== undefined && change.folder !== app.settings.folder;
+  const folderChanged = (["folder", "clips_folder"] as const).some((k) => change[k] !== undefined && change[k] !== app.settings[k]);
   const next = { ...$state.snapshot(app.settings), ...change };
   await invoke("save_settings", { settings: next });
   app.settings = next;
@@ -36,7 +42,7 @@ export async function saveSettings(change: Partial<Settings>) {
   if (folderChanged) {
     app.items = [];
     app.loaded = false;
-    await refresh();
+    await refresh(true);
   }
 }
 
@@ -64,14 +70,27 @@ async function look() {
 }
 
 export async function start() {
-  const s = await invoke<{ settings: Settings; suggested_folder: string | null; accent: string | null; region: string }>("startup");
+  const s = await invoke<{ settings: Settings; suggested_folder: string | null; accent: string | null; region: string; default_clips: string; version: string; update_key: boolean }>("startup");
   app.settings = s.settings;
   app.suggested = s.suggested_folder;
   app.windowsAccent = s.accent ?? app.windowsAccent;
   app.region = s.region || "en-US";
+  app.defaultClips = s.default_clips;
+  app.version = s.version;
+  app.updateKey = s.update_key;
   paint();
   systemDark.addEventListener("change", paint);
-  await listen<Item>("item", ({ payload }) => replace(payload));
+  // Details of new files arrive one by one. Taking them in small groups keeps scrolling smooth.
+  let waiting: Item[] = [];
+  await listen<Item>("item", ({ payload }) => {
+    waiting.push(payload);
+    if (waiting.length > 1) return;
+    setTimeout(() => {
+      const fresh = new Map(waiting.map((i) => [i.id, i]));
+      waiting = [];
+      app.items = app.items.map((i) => fresh.get(i.id) ?? i);
+    }, 150);
+  });
   app.ready = true;
   loadLinks();
   addEventListener("focus", async () => {
@@ -79,13 +98,17 @@ export async function start() {
     paint();
     refresh();
   });
+  if (app.settings.check_updates) {
+    invoke<{ version: string; url: string } | null>("check_updates")
+      .then((u) => u && toast(t("updateFound", { v: u.version }), { label: t("openDownload"), run: () => invoke("open_release", { url: u.url }) }))
+      .catch(() => {}); // Offline or not set up yet: Settings explains it when asked.
+  }
   setInterval(() => { if (!document.hidden) refresh(); }, 60_000);
   await refresh();
 }
 
 export function replace(item: Item) {
-  const i = app.items.findIndex((x) => x.id === item.id);
-  if (i >= 0) app.items[i] = item;
+  app.items = app.items.map((i) => (i.id === item.id ? item : i));
 }
 
 export async function loadLinks() {
@@ -100,7 +123,7 @@ let toastTimer = 0;
 export function toast(text: string, action?: { label: string; run: () => void }) {
   clearTimeout(toastTimer);
   app.toast = { text, action };
-  toastTimer = window.setTimeout(() => (app.toast = null), 7000);
+  toastTimer = window.setTimeout(() => (app.toast = null), action ? 12_000 : 6000);
 }
 
 export async function setFavorite(item: Item, on: boolean) {
@@ -111,7 +134,7 @@ export async function setFavorite(item: Item, on: boolean) {
 export async function setReview(ids: number[], value: number) {
   await invoke("set_review", { ids, value });
   const set = new Set(ids);
-  for (const i of app.items) if (set.has(i.id)) i.review = value;
+  app.items = app.items.map((i) => (set.has(i.id) ? { ...i, review: value } : i));
 }
 
 /** Moves files to the Recycle Bin and returns the ids that are gone. */

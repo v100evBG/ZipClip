@@ -2,7 +2,9 @@
   import { Clapperboard, HardDrive, Layers, Link, Settings as Gear, X } from "@lucide/svelte";
   import { app, refresh, start } from "./lib/app.svelte";
   import { t } from "./lib/i18n";
+  import { job } from "./lib/job.svelte";
   import type { View } from "./lib/types";
+  import JobDialog from "./JobDialog.svelte";
   import Links from "./Links.svelte";
   import Library from "./Library.svelte";
   import Review from "./Review.svelte";
@@ -34,7 +36,27 @@
     <div class="shell">
       <nav>
         {#each tabs as { id, icon: Icon } (id)}
-          <button class={{ on: app.view === id, end: id === "settings" }} aria-current={app.view === id ? "page" : undefined} onclick={() => go(id)}>
+          {#if id === "settings"}
+            <!-- Messages live here, where they never cover anything. -->
+            <div class="notes" role="status">
+              {#if app.toast}
+                <div class="note">
+                  <button class="x" aria-label={t("close")} onclick={() => (app.toast = null)}><X size={15} /></button>
+                  <span>{app.toast.text}</span>
+                  {#if app.toast.action}<button class="btn" onclick={() => { const run = app.toast!.action!.run; app.toast = null; run(); }}>{app.toast.action.label}</button>{/if}
+                </div>
+              {/if}
+              {#if job.running && !job.open}
+                <button class="note" onclick={() => (job.open = true)}>
+                  <span class="num">{t(job.phase === "upload" ? "uploading" : "makingClip")}, {Math.round(job.done * 100)}%</span>
+                  <progress max="1" value={job.done}></progress>
+                </button>
+              {:else if job.unseen && !job.open}
+                <button class="note" onclick={() => (job.open = true)}><span>{t(job.error ? "failed" : "clipReady")}</span></button>
+              {/if}
+            </div>
+          {/if}
+          <button class={{ on: app.view === id }} aria-current={app.view === id ? "page" : undefined} onclick={() => go(id)}>
             <Icon size={19} />{t(id)}
           </button>
         {/each}
@@ -63,26 +85,21 @@
   {/if}
 {/if}
 
-<div class="toasts" role="status">
-  {#if app.toast}
-    <div class="toast">
-      <span>{app.toast.text}</span>
-      {#if app.toast.action}<button class="btn" onclick={app.toast.action.run}>{app.toast.action.label}</button>{/if}
-      <button class="btn plain icon" aria-label={t("close")} onclick={() => (app.toast = null)}><X size={16} /></button>
-    </div>
-  {/if}
-</div>
+{#if app.ready}<JobDialog />{/if}
 
 <style>
   .shell { height: 100%; display: grid; grid-template-columns: 192px 1fr; }
   nav { background: var(--side); padding: 12px 10px; display: flex; flex-direction: column; gap: 4px; }
-  nav button { display: flex; align-items: center; gap: 11px; min-height: 42px; padding: 0 12px; border: 0; border-radius: 8px; background: none; text-align: left; transition: background 150ms ease-out; }
-  nav button:hover { background: var(--hover); }
-  nav button.on { background: var(--accent); color: var(--on-accent); font-weight: 600; }
-  nav .end { margin-top: auto; }
+  nav > button { display: flex; align-items: center; gap: 11px; min-height: 42px; padding: 0 12px; border: 0; border-radius: 8px; background: none; text-align: left; transition: background 150ms ease-out; }
+  nav > button:hover { background: var(--hover); }
+  nav > button.on { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .notes { margin-top: auto; display: grid; gap: 8px; padding-bottom: 6px; }
+  .note { position: relative; display: grid; gap: 9px; width: 100%; padding: 11px 12px; border: 1px solid var(--accent-line); border-radius: 9px; background: var(--accent-soft); text-align: left; overflow-wrap: anywhere; animation: rise 220ms cubic-bezier(0.16, 1, 0.3, 1); }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+  .x { position: absolute; top: 5px; right: 5px; width: 26px; height: 26px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: none; }
+  .x:hover { background: var(--hover); }
+  .x + span { padding-right: 20px; }
   main { min-width: 0; min-height: 0; position: relative; overflow: hidden; }
   .page { height: 100%; }
   .row { display: flex; gap: 8px; margin-top: 6px; }
-  .toasts { position: fixed; left: 212px; bottom: 92px; z-index: 10; }
-  .toast { display: flex; align-items: center; gap: 12px; padding: 9px 9px 9px 16px; border: 1px solid var(--line); border-radius: 9px; background: var(--side); box-shadow: 0 6px 20px rgb(0 0 0 / 0.22); }
 </style>

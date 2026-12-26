@@ -1,26 +1,28 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { CircleAlert, CircleCheck, Download, Link, Replace } from "@lucide/svelte";
+  import { app } from "./lib/app.svelte";
   import { size } from "./lib/format";
   import { exportError, t } from "./lib/i18n";
-  import { job, runJob } from "./lib/job.svelte";
-  import JobStatus from "./JobStatus.svelte";
-  import type { Item, Options, Summary } from "./lib/types";
+  import { ask } from "./lib/job.svelte";
+  import SendBox from "./SendBox.svelte";
+  import { DISCORD, type Item, type Options, type Summary } from "./lib/types";
 
-  let { item, start, end, volume = $bindable(1), onreplace }:
-    { item: Item; start: number; end: number; volume: number; onreplace: (options: Options, suffix: string) => void } = $props();
+  let { item, start, end, volume = $bindable(1), mic = $bindable(1), shortName }:
+    { item: Item; start: number; end: number; volume: number; mic: number; shortName: (tag: string) => string } = $props();
 
   type Choice = "original" | "discord" | "small" | "own";
-  const LIMITS = { discord: 20, small: 10 };
+  let limits = $derived({ discord: DISCORD[app.settings.discord], small: 10 });
   let choice = $state<Choice>("original"), own = $state(50);
   let adv = $state<Pick<Options, "codec" | "height" | "fps" | "quality" | "audio">>({ codec: "auto", height: 0, fps: 0, quality: "high", audio: "auto" });
   let exact = $state(false);
   let summary = $state<Summary | null>(null), problem = $state("");
 
-  let target = $derived(choice === "original" ? null : choice === "own" ? Math.max(1, own || 1) : LIMITS[choice]);
+  let target = $derived(choice === "original" ? null : choice === "own" ? Math.max(1, own || 1) : limits[choice]);
   let trimmed = $derived(start > 0.05 || item.duration - end > 0.05);
-  let options = $derived<Options>({ start, end, target_mb: target, exact: exact && trimmed, volume, ...adv });
-  let suffix = $derived(target ? `(${target} MB)` : t(trimmed ? "sTrimmed" : "sCopy"));
+  let options = $derived<Options>({ start, end, target_mb: target, exact: exact && trimmed, volume, mic, ...adv });
+  let tag = $derived(target ? `${target} MB` : t(trimmed ? "sTrimmed" : "sCopy"));
+  const request = () => ({ item, options: $state.snapshot(options), trimmed, summary });
 
   const heights = [2160, 1440, 1080, 720, 480];
   const rates = [120, 60, 30];
@@ -46,11 +48,13 @@
 {/snippet}
 
 <section>
+  <div class="choices">
+  <SendBox path={item.path} title={t("dragOriginal")} note={t(item.size <= limits.discord * 1_000_000 ? "fitsDiscord" : "tooBigDiscord", { size: size(item.size) })} thumb={item.thumb} />
   <fieldset>
     <legend>{t("howBig")}</legend>
     {@render option("original", t("origQuality"), choice === "original" && summary ? t("about", { size: size(summary.bytes) }) : "")}
-    {@render option("discord", t("discordFree"), t("under", { n: LIMITS.discord }))}
-    {@render option("small", t("extraSmall"), t("under", { n: LIMITS.small }))}
+    {@render option("discord", t(({ free: "discordFree", basic: "discordBasic", nitro: "discordNitro" } as const)[app.settings.discord]), t("under", { n: limits.discord }))}
+    {@render option("small", t("extraSmall"), t("under", { n: limits.small }))}
     {@render option("own", t("ownSize"), "")}
     {#if choice === "own"}<label class="own"><input type="number" min="1" max="100000" bind:value={own} aria-label={t("ownSize")} />MB</label>{/if}
   </fieldset>
@@ -72,8 +76,9 @@
   {/if}
 
   {#if item.audio_tracks}
-    <label class="sound">{t("soundLevel", { n: Math.round(volume * 100) })}<input type="range" min="0" max="3" step="0.1" bind:value={volume} /></label>
-    {#if item.audio_tracks > 1}<p class="dim">{t("micNote")}</p>{/if}
+    <label class="sound">{t(item.audio_tracks > 1 ? "gameLevel" : "soundLevel", { n: Math.round(volume * 100) })}<input type="range" min="0" max="3" step="0.1" bind:value={volume} style:--at="{volume / 3 * 100}%" /></label>
+    {#if item.audio_tracks > 1}<label class="sound">{t("micLevel", { n: Math.round(mic * 100) })}<input type="range" min="0" max="3" step="0.1" bind:value={mic} style:--at="{mic / 3 * 100}%" /></label>
+      <p class="dim">{t("micNote")}</p>{/if}
   {/if}
 
   <details>
@@ -91,19 +96,23 @@
     </div>
   </details>
 
+  </div>
+
   <div class="actions">
-    <JobStatus {item} />
-    {#if !job.running}
-      <button class="btn primary big" disabled={!!problem} onclick={() => runJob(item.id, "export_clip", { options, suffix, replace: false })}><Download size={18} />{t("saveCopy")}</button>
-      <button class="btn big" disabled={!!problem} onclick={() => runJob(item.id, "share_item", { options }, summary?.untouched ? "upload" : "convert")}><Link size={18} />{t("getLink")}</button>
-      <p class="dim small">{t("linkNote")}</p>
-      {#if !item.favorite && !summary?.untouched}<button class="btn plain" disabled={!!problem} onclick={() => onreplace(options, suffix)}><Replace size={16} />{t("saveReplace")}</button>{/if}
-    {/if}
+    <div class="two">
+      <button class="btn primary big" disabled={!!problem} onclick={() => ask("save", request(), shortName(tag))}><Download size={18} />{t("saveCopy")}</button>
+      <button class="btn big" disabled={!!problem} onclick={() => ask("link", request())}><Link size={18} />{t("getLink")}</button>
+    </div>
+    <p class="dim small">{t("linkNote")}</p>
+    {#if !item.favorite && !summary?.untouched}<div class="apart"><button class="btn plain" disabled={!!problem} onclick={() => ask("replace", request())}><Replace size={16} />{t("saveReplace")}</button></div>{/if}
   </div>
 </section>
 
 <style>
-  section { display: flex; flex-direction: column; gap: 12px; }
+  /* The buttons stay in place while the choices above them scroll. */
+  section { height: 100%; display: flex; flex-direction: column; }
+  .choices { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 2px 8px 12px 2px; }
+  .choices > :global(*) { flex: none; }
   fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 6px; }
   legend { font-weight: 600; font-size: 15px; padding: 0 0 8px; }
   .opt { display: flex; gap: 10px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 7px; transition: background 150ms ease-out; }
@@ -123,6 +132,9 @@
   .sound { display: grid; gap: 4px; }
   .adv { display: grid; gap: 9px; padding-top: 10px; }
   .adv label { display: grid; gap: 3px; font-size: 13px; }
-  .actions { display: grid; gap: 8px; }
+  .actions { display: grid; gap: 7px; padding: 12px 8px 0 2px; border-top: 1px solid var(--line); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .two .btn { padding: 0 6px; font-size: 14px; }
+  .apart { border-top: 1px solid var(--line); padding-top: 5px; display: grid; }
   .small { font-size: 13px; }
 </style>

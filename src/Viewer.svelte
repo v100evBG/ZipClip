@@ -5,13 +5,13 @@
   import { binWithToast } from "./lib/bin";
   import * as f from "./lib/format";
   import { errorText, exportError, t } from "./lib/i18n";
-  import { job, runJob } from "./lib/job.svelte";
-  import type { Done, Item, Options } from "./lib/types";
+  import { ask, job, showResult } from "./lib/job.svelte";
+  import type { Done, Item } from "./lib/types";
   import { untrack } from "svelte";
   import ExportPanel from "./ExportPanel.svelte";
-  import JobStatus from "./JobStatus.svelte";
   import Media from "./Media.svelte";
   import Player from "./Player.svelte";
+  import SendBox from "./SendBox.svelte";
   import Timeline from "./Timeline.svelte";
 
   let item = $derived(app.items.find((i) => i.id === app.viewer?.id));
@@ -19,8 +19,9 @@
   let editable = $derived(item?.kind === "video" && item.status === 1 && item.duration > 0);
   let name = $state(""), error = $state(""), nameBox = $state<HTMLInputElement>();
   /** Closed while Windows renames or moves the file, because an open file can't be changed. */
-  let released = $state(false);
-  let start = $state(0), end = $state(0), time = $state(0), volume = $state(1);
+  let busy = $state(false);
+  let released = $derived(busy || (job.running && job.kind === "replace" && job.request?.item.id === app.viewer?.id));
+  let start = $state(0), end = $state(0), time = $state(0), volume = $state(1), mic = $state(1);
   let player = $state<Player>();
 
   $effect(() => { if (app.viewer && !item && !released) app.viewer = null; });
@@ -34,19 +35,19 @@
       error = "";
       start = time = 0;
       end = item!.duration;
-      volume = 1;
+      volume = mic = 1;
     });
   });
 
   function step(by: number) {
     const id = app.viewer?.ids[at + by];
-    if (id !== undefined && app.viewer) app.viewer.id = id;
+    if (id !== undefined && app.viewer) app.viewer = { ...app.viewer, id };
   }
   async function rename() {
     if (!item || released) return;
     const wanted = name.trim();
     if (wanted === f.label(item) || wanted === item.name) { name = f.label(item); error = ""; return; }
-    released = true;
+    busy = true;
     try {
       const done = await invoke<Item>("rename_item", { id: item.id, name: wanted });
       replace(done);
@@ -55,7 +56,7 @@
     } catch (e) {
       error = errorText(e);
     }
-    released = false;
+    busy = false;
   }
   function nameKey(e: KeyboardEvent) {
     e.stopPropagation();
@@ -64,37 +65,26 @@
   }
   async function remove() {
     const { ids } = app.viewer!, gone = item!.id, next = ids[at + 1] ?? ids[at - 1];
-    released = true;
+    busy = true;
     if (await binWithToast([gone])) app.viewer = next === undefined ? null : { ids: ids.filter((i) => i !== gone), id: next };
-    released = false;
+    busy = false;
   }
-  async function saveReplace(options: Options, suffix: string) {
-    const { ids, id } = app.viewer!;
-    released = true;
-    const done = await runJob(id, "export_clip", { options, suffix, replace: true });
-    if (done) {
-      await refresh(true);
-      const made = app.items.find((i) => i.path === done.path);
-      if (made) {
-        job.id = made.id;
-        // Only if the user hasn't moved on to something else meanwhile.
-        if (app.viewer?.id === id) app.viewer = { ids: done.original_kept ? [...ids, made.id] : ids.map((i) => (i === id ? made.id : i)), id: made.id };
-      }
-      toast(t(done.original_kept ? "originalKept" : "replaced"), done.original_kept ? undefined : { label: t("openBin"), run: () => invoke("open_recycle_bin") });
-    }
-    released = false;
+  /** A short name to start from. Clips keep the name their owner gave them. */
+  function shortName(tag: string) {
+    const base = f.label(item!);
+    return base.endsWith(` ${tag}`) ? base : `${base} ${tag}`;
   }
-  async function picture(suffix: string) {
+  async function picture(tag: string) {
     player?.pause();
     try {
-      const done = await invoke<Done>("save_picture", { id: item!.id, at: time, suffix });
-      toast(t("frameSaved"), { label: t("showInFolder"), run: () => invoke("show_made", { path: done.path }) });
+      showResult(item!, await invoke<Done>("save_picture", { id: item!.id, at: time, name: shortName(tag) }));
+      refresh(true);
     } catch (e) {
       toast(exportError(e));
     }
   }
   function key(e: KeyboardEvent) {
-    if ((e.target as HTMLElement).closest("input, select")) return;
+    if (job.open || (e.target as HTMLElement).closest("input, select")) return;
     if (e.key === "Escape" && !document.fullscreenElement) app.viewer = null;
     if (e.key === "ArrowLeft") step(-1);
     if (e.key === "ArrowRight") step(1);
@@ -129,7 +119,7 @@
       <div class="left">
         <div class="media">
           {#if !released}{#key item.id}
-            {#if editable}<Player bind:this={player} {item} autoplay range={{ start, end }} gain={volume} bind:time />{:else}<Media {item} autoplay />{/if}
+            {#if editable}<Player bind:this={player} {item} autoplay={app.settings.autoplay} range={{ start, end }} gain={volume} {mic} bind:time />{:else}<Media {item} autoplay={app.settings.autoplay} />{/if}
           {/key}{:else}<div class="wait"></div>{/if}
         </div>
         {#if editable}
@@ -144,23 +134,25 @@
         {/if}
         <footer>
           <p class="dim num">{info}</p>
+          <div class="acts">
           <button class={["btn plain", { on: item.favorite }]} aria-pressed={item.favorite} onclick={() => setFavorite(item!, !item!.favorite)}><Star size={16} fill={item.favorite ? "currentColor" : "none"} />{t("favorite")}</button>
           <button class="btn plain" onclick={() => invoke("show_in_folder", { id: item!.id })}><FolderOpen size={16} />{t("showInFolder")}</button>
           <button class="btn plain del" disabled={item.favorite || released} title={item.favorite ? t("favoriteLocked") : undefined} onclick={remove}><Trash2 size={16} />{t("del")}</button>
+          </div>
         </footer>
       </div>
       <aside>
-        {#if editable}{#key item.id}<ExportPanel {item} {start} {end} bind:volume onreplace={saveReplace} />{/key}
+        {#if editable}{#key item.id}<ExportPanel {item} {start} {end} bind:volume bind:mic {shortName} />{/key}
         {:else if item.kind === "image"}
-          <JobStatus {item} />
-          {#if !job.running}
+          <div class="picture">
+            <SendBox path={item.path} title={t("dragPicture")} note={f.size(item.size)} thumb={item.thumb} />
             {#if isHdrPicture(item)}
               <button class="btn primary big" onclick={() => picture(t("sJpeg"))}><Download size={18} />{t("saveJpeg")}</button>
               <p class="dim">{t("jpegNote")}</p>
             {/if}
-            <button class={["btn big", { primary: !isHdrPicture(item) }]} onclick={() => runJob(item!.id, "share_item", { options: {} }, "upload")}><Link size={18} />{t("getLink")}</button>
+            <button class={["btn big", { primary: !isHdrPicture(item) }]} onclick={() => ask("link", { item: item!, options: {}, trimmed: false, summary: null })}><Link size={18} />{t("getLink")}</button>
             <p class="dim">{t("linkNote")}</p>
-          {/if}
+          </div>
         {/if}
       </aside>
     </div>
@@ -180,14 +172,16 @@
   .name :global(svg) { color: var(--dim); }
   .steps { margin-left: auto; display: flex; gap: 6px; }
   .error { color: var(--bad); min-height: 10px; padding: 2px 0; max-width: none; }
-  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 268px; gap: 20px; }
+  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 284px; gap: 20px; }
   .left { min-height: 0; display: flex; flex-direction: column; gap: 10px; }
   .media { flex: 1; min-height: 0; }
   .wait { height: 100%; border-radius: 9px; background: #0b0c0e; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .push { margin-left: auto; }
-  footer { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; border-top: 1px solid var(--line); padding-top: 8px; }
-  footer p { margin-right: auto; max-width: none; white-space: pre-wrap; font-size: 13px; }
+  footer { border-top: 1px solid var(--line); padding-top: 8px; }
+  footer p { max-width: none; white-space: pre-wrap; font-size: 13px; }
+  .acts { display: flex; margin: 2px 0 0 -13px; }
+  .picture { display: grid; gap: 10px; }
   .del { color: var(--bad); }
-  aside { overflow-y: auto; padding: 2px 6px 2px 2px; display: flex; flex-direction: column; gap: 10px; }
+  aside { min-height: 0; }
 </style>

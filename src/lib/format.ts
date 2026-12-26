@@ -2,13 +2,23 @@ import { app } from "./app.svelte";
 import { t, type Key } from "./i18n";
 import type { Item } from "./types";
 
+// Making a formatter is slow, using one is not.
+const made = new Map<string, Intl.NumberFormat>();
+function number(region: string, digits: number) {
+  const key = region + digits;
+  let f = made.get(key);
+  if (!f) made.set(key, (f = new Intl.NumberFormat(region, { maximumFractionDigits: digits })));
+  return f;
+}
+const months = { en: new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric" }), bg: new Intl.DateTimeFormat("bg-BG", { month: "long", year: "numeric" }) };
+
 /** Same units as File Explorer, with this PC's decimal separator. */
 export function size(bytes: number): string {
   const units = ["B", "KB", "MB", "GB", "TB"];
   let i = 0;
   while (bytes >= 1000 && i < 4) { bytes /= 1024; i++; }
   const digits = i < 2 || bytes >= 100 ? 0 : 1;
-  return `${bytes.toLocaleString(app.region, { maximumFractionDigits: digits })} ${units[i]}`;
+  return `${number(app.region, digits).format(bytes)} ${units[i]}`;
 }
 
 export function clock(seconds: number): string {
@@ -25,7 +35,7 @@ export function day(item: Item): string {
 }
 
 export function month(item: Item): string {
-  const s = new Date(item.taken * 1000).toLocaleDateString(app.settings.lang === "bg" ? "bg-BG" : "en-GB", { month: "long", year: "numeric" });
+  const s = months[app.settings.lang].format(item.taken * 1000);
   return s[0].toUpperCase() + s.slice(1);
 }
 
@@ -47,6 +57,9 @@ const bucket = (v: number, limits: number[]) => limits.filter((l) => v >= l).len
 const MB = 1024 ** 2;
 export const sizeKey = (i: Item) => `s${bucket(i.size, [100 * MB, 1024 * MB, 5120 * MB])}` as Key;
 export const lengthKey = (i: Item) => `l${bucket(i.duration, [30, 120, 600])}` as Key;
+
+/** Made with ZipClip, as opposed to a recording. */
+export const isClip = (item: Item) => item.path.toLowerCase().startsWith((app.settings.clips_folder ?? app.defaultClips).toLowerCase() + "\\");
 
 /** Untouched ShadowPlay names repeat the date, which is shown anyway, so only the game is displayed. */
 export const label = (item: Item) => item.name.replace(/ \d{4}\.\d\d\.\d\d - [\d.]+(\.DVR)?$/, "");

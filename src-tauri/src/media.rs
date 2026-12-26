@@ -10,8 +10,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 const NO_WINDOW: u32 = 0x0800_0000;
 const BELOW_NORMAL: u32 = 0x0000_4000;
 
-/// Converts HDR video to normal colours. Scale first: tone mapping 4K frames on the CPU is slow.
-pub const TONEMAP: &str = "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p";
+/// Converts HDR video to normal colours. Everything up to normal white stays as it was on screen and only highlights
+/// are squeezed. The fixed peak matters: without it every frame is measured anew and the brightness jumps. Scale first: tone mapping 4K frames on the CPU is slow.
+pub const TONEMAP: &str = "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=mobius:param=0.8:desat=0:peak=5,zscale=t=bt709:m=bt709:r=tv,format=yuv420p";
 
 #[derive(Clone)]
 pub struct Tools {
@@ -176,6 +177,20 @@ pub fn strip_frame(tools: &Tools, path: &Path, at: f64, hdr: bool) -> Result<Vec
     if out.stdout.is_empty() { Err("no picture".into()) } else { Ok(out.stdout) }
 }
 
+/// Copies the microphone track into its own small file, since players only play the first track.
+pub fn microphone(tools: &Tools, path: &Path, out: &Path) -> Result<Child, String> {
+    tools
+        .ffmpeg_background()
+        .arg("-i")
+        .arg(path)
+        .args(["-map", "0:a:1", "-c", "copy", "-movflags", "+faststart", "-f", "mp4", "-y"])
+        .arg(out)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())
+}
+
 /// A running conversion to H.264 for videos the built-in player can't open.
 /// The page pulls data when it needs more, so FFmpeg pauses by itself when the pipe is full.
 pub struct Preview {
@@ -184,18 +199,13 @@ pub struct Preview {
 }
 
 impl Preview {
-    pub fn start(tools: &Tools, path: &Path, at: f64, hdr: bool, audio_tracks: i64) -> Result<Arc<Self>, String> {
+    pub fn start(tools: &Tools, path: &Path, at: f64, hdr: bool) -> Result<Arc<Self>, String> {
         let mut filter = "scale=-2:'min(720,ih)'".to_string();
         filter += &if hdr { format!(",{TONEMAP}") } else { ",format=yuv420p".into() };
         let mut cmd = tools.ffmpeg();
         cmd.args(["-hwaccel", "auto", "-ss", &format!("{at:.3}"), "-i"]).arg(path);
-        if audio_tracks > 1 {
-            let inputs: String = (0..audio_tracks).map(|i| format!("[0:a:{i}]")).collect();
-            cmd.args(["-filter_complex", &format!("{inputs}amix=inputs={audio_tracks}:normalize=0[a]")]);
-            cmd.args(["-map", "0:v:0", "-map", "[a]"]);
-        } else {
-            cmd.args(["-map", "0:v:0", "-map", "0:a:0?"]);
-        }
+        // A separate microphone track is played beside the video, see `microphone`.
+        cmd.args(["-map", "0:v:0", "-map", "0:a:0?"]);
         cmd.args(["-vf", &filter, "-fpsmax", "60", "-g", "60"]);
         if tools.has_nvenc() {
             cmd.args(["-c:v", "h264_nvenc", "-preset", "p2", "-b:v", "5M", "-bf", "0"]);

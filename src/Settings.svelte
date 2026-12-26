@@ -1,12 +1,35 @@
 <script lang="ts">
-  import { Check } from "@lucide/svelte";
-  import { app, saveSettings } from "./lib/app.svelte";
-  import { pickFolder } from "./lib/folder";
-  import { t } from "./lib/i18n";
-  import type { Settings } from "./lib/types";
+  import { invoke } from "@tauri-apps/api/core";
+  import { Check, RefreshCw } from "@lucide/svelte";
+  import { app, saveSettings, toast } from "./lib/app.svelte";
+  import { clipsFolder, pickClipsFolder, pickFolder } from "./lib/folder";
+  import { t, updateError } from "./lib/i18n";
+  import { DISCORD, type Settings } from "./lib/types";
 
   const colors = ["#c42b1c", "#d9730d", "#ffc52e", "#1e8a4c", "#0f7f8c", "#0067c0", "#7a4fd0", "#c2388a"];
   let custom = $derived(app.settings.accent && !colors.includes(app.settings.accent) ? app.settings.accent : null);
+
+  let checking = $state(false), answer = $state(""), found = $state<{ version: string; url: string } | null>(null), key = $state("");
+  async function check() {
+    [checking, answer, found] = [true, "", null];
+    try {
+      found = await invoke<{ version: string; url: string } | null>("check_updates");
+      if (!found) answer = t("upToDate");
+    } catch (e) {
+      answer = updateError(e);
+    }
+    checking = false;
+  }
+  async function saveKey(value: string) {
+    try {
+      await invoke("set_update_key", { key: value });
+      app.updateKey = !!value.trim();
+      key = "";
+      toast(t(value ? "keyStored" : "keyRemoved"));
+    } catch {
+      toast(t("keyFailed"));
+    }
+  }
 </script>
 
 <div class="settings">
@@ -14,6 +37,23 @@
   <div class="row">
     <h2>{t("folder")}</h2>
     <div class="line"><span class="path">{app.settings.folder}</span><button class="btn" onclick={pickFolder}>{t("change")}</button></div>
+  </div>
+  <div class="row">
+    <h2>{t("clipsFolder")}</h2>
+    <div class="line"><span class="path">{clipsFolder()}</span><button class="btn" onclick={pickClipsFolder}>{t("change")}</button>
+      {#if app.settings.clips_folder}<p class="dim">{t("clipsFolderNote")}</p>{/if}</div>
+  </div>
+  <div class="row">
+    <h2>{t("discordAccount")}</h2>
+    <div class="line">
+      {#each [["free", "dFree"], ["basic", "dBasic"], ["nitro", "dNitro"]] as const as [value, label] (value)}
+        <button class={["btn", { on: app.settings.discord === value }]} aria-pressed={app.settings.discord === value} onclick={() => saveSettings({ discord: value })}>{t(label, { n: DISCORD[value] })}</button>
+      {/each}
+    </div>
+  </div>
+  <div class="row">
+    <h2>{t("playback")}</h2>
+    <label class="check"><input type="checkbox" checked={app.settings.autoplay} onchange={(e) => saveSettings({ autoplay: e.currentTarget.checked })} />{t("autoplay")}</label>
   </div>
   <div class="row">
     <h2>{t("language")}</h2>
@@ -39,6 +79,24 @@
       <label class={["btn", { on: custom }]}><input type="color" value={custom ?? app.settings.accent ?? app.windowsAccent} onchange={(e) => saveSettings({ accent: e.currentTarget.value })} />{t("accentCustom")}</label>
     </div>
   </div>
+  <div class="row">
+    <h2>{t("updates")}</h2>
+    <div class="stack">
+      <div class="line"><span class="num">{t("version", { v: app.version })}</span><button class="btn" disabled={checking} onclick={check}><RefreshCw size={16} />{t(checking ? "checking" : "checkNow")}</button></div>
+      {#if found}<div class="line"><b>{t("updateFound", { v: found.version })}</b><button class="btn primary" onclick={() => invoke("open_release", { url: found!.url })}>{t("openDownload")}</button></div>
+      {:else if answer}<p role="status">{answer}</p>{/if}
+      <label class="check"><input type="checkbox" checked={app.settings.check_updates} onchange={(e) => saveSettings({ check_updates: e.currentTarget.checked })} />{t("autoCheck")}</label>
+      <details>
+        <summary>{t("privateRepo")}</summary>
+        <div class="stack">
+          <p class="dim">{t("privateNote")}</p>
+          <label>{t("repo")}<input type="text" placeholder="owner/name" spellcheck="false" value={app.settings.update_repo} onchange={(e) => saveSettings({ update_repo: e.currentTarget.value.trim() })} /></label>
+          <label>{t("key")}<input type="password" autocomplete="off" placeholder={app.updateKey ? t("keySaved") : ""} bind:value={key} /></label>
+          <div class="line"><button class="btn" disabled={!key.trim()} onclick={() => saveKey(key)}>{t("saveKey")}</button>{#if app.updateKey}<button class="btn" onclick={() => saveKey("")}>{t("removeKey")}</button>{/if}</div>
+        </div>
+      </details>
+    </div>
+  </div>
 </div>
 
 <style>
@@ -46,6 +104,12 @@
   h1 { margin-bottom: 8px; }
   .row { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 16px; align-items: center; padding: 16px 0; border-bottom: 1px solid var(--line); max-width: 860px; }
   .line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .row:has(.stack) > h2 { align-self: start; padding-top: 8px; }
+  .stack { display: grid; gap: 12px; justify-items: start; }
+  .stack .stack { padding-top: 10px; }
+  .stack label:not(.check) { display: grid; gap: 4px; width: 340px; font-size: 13px; }
+  .check { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+  .check input { width: 18px; height: 18px; margin: 0; }
   .path { overflow-wrap: anywhere; margin-right: 6px; }
   i { width: 16px; height: 16px; border-radius: 4px; border: 1px solid var(--ctl-line); }
   .swatch { width: 36px; height: 36px; border-radius: 7px; border: 1px solid var(--ctl-line); display: grid; place-items: center; padding: 0; }

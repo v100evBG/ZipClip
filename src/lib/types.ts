@@ -9,12 +9,17 @@ export interface Item {
   status: number;
   thumb: string | null;
 }
-export interface Settings { folder: string | null; lang: "en" | "bg"; theme: "system" | "light" | "dark"; accent: string | null }
+export interface Settings {
+  folder: string | null; lang: "en" | "bg"; theme: "system" | "light" | "dark"; accent: string | null;
+  clips_folder: string | null; discord: "free" | "basic" | "nitro"; autoplay: boolean; check_updates: boolean; update_repo: string;
+}
+/** Largest file each kind of Discord account can send, in MB. */
+export const DISCORD = { free: 20, basic: 50, nitro: 500 };
 export type View = "library" | "review" | "space" | "links" | "settings";
 
 export interface Link { id: number; name: string; url: string; size: number; expires: number; date_label: string }
 export interface Options {
-  start: number; end: number; target_mb: number | null; exact: boolean; volume: number;
+  start: number; end: number; target_mb: number | null; exact: boolean; volume: number; mic: number;
   audio: "auto" | "mix" | "separate" | "game" | "mic" | "none"; codec: "auto" | "h264" | "hevc" | "av1";
   height: number; fps: number; quality: "high" | "normal" | "low";
 }

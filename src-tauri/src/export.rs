@@ -22,8 +22,10 @@ pub struct Options {
     pub target_mb: Option<f64>,
     /// Cut at the exact frame, which needs re-encoding.
     pub exact: bool,
-    /// 1.0 leaves the sound alone.
+    /// 1.0 leaves the sound alone. With separate tracks this is the game.
     pub volume: f64,
+    /// Level of the microphone when it has its own track.
+    pub mic: f64,
     /// auto, mix, separate, game, mic or none
     pub audio: String,
     /// auto, h264, hevc or av1
@@ -43,6 +45,7 @@ impl Default for Options {
             target_mb: None,
             exact: false,
             volume: 1.0,
+            mic: 1.0,
             audio: "auto".into(),
             codec: "auto".into(),
             height: 0,
@@ -102,7 +105,8 @@ pub struct Plan {
     video: Video,
     audio: Audio,
     audio_kbps: f64,
-    volume: f64,
+    /// Level of the first track, and of the ones after it.
+    levels: [f64; 2],
     limit: Option<u64>,
     pub summary: Summary,
 }
@@ -125,8 +129,8 @@ pub fn plan(item: &Item, o: &Options) -> Result<Plan, String> {
     if length < 0.1 {
         return Err("too-short".into());
     }
-    let volume = o.volume.clamp(0.0, 5.0);
-    let louder = (volume - 1.0).abs() > 0.005;
+    let levels = [o.volume.clamp(0.0, 5.0), if item.audio_tracks > 1 { o.mic.clamp(0.0, 5.0) } else { 1.0 }];
+    let louder = levels.iter().any(|l| (l - 1.0).abs() > 0.005);
     let whole = start < 0.05 && item.duration - end < 0.05;
     let source_bits = item.size as f64 * 8.0 / item.duration;
     let source_codec = match item.codec.as_str() {
@@ -172,7 +176,7 @@ pub fn plan(item: &Item, o: &Options) -> Result<Plan, String> {
             video: Video::Copy,
             audio,
             audio_kbps: 192.0,
-            volume,
+            levels,
             limit,
             summary: Summary {
                 quality: "lossless",
@@ -213,7 +217,7 @@ pub fn plan(item: &Item, o: &Options) -> Result<Plan, String> {
             video: Video::Encode { codec, height, fps: top_fps, rate: Rate::Quality(cq), keep_hdr: item.hdr && codec != Codec::H264 },
             audio,
             audio_kbps: 192.0,
-            volume,
+            levels,
             limit: None,
             summary: Summary {
                 quality: if step == 2 { "soft" } else { "good" },
@@ -262,7 +266,7 @@ pub fn plan(item: &Item, o: &Options) -> Result<Plan, String> {
         video: Video::Encode { codec, height, fps, rate: Rate::Bits(bits), keep_hdr: false },
         audio: if audio == Audio::Copy { Audio::Separate } else { audio },
         audio_kbps,
-        volume,
+        levels,
         limit,
         summary: Summary { quality, height, fps, bytes: limit_bytes.min(((bits + audio_kbps * 1000.0) * length / 8.0) as u64), untouched: false },
     })
@@ -342,14 +346,12 @@ fn command(tools: &Tools, source: &Path, p: &Plan, tracks: i64, hdr: bool, route
     c.args(["-ss", &format!("{:.4}", p.start), "-t", &format!("{:.4}", p.length), "-i"]).arg(source);
 
     // Sound
-    let louder = format!("volume={:.3},alimiter=limit=0.97:level=false", p.volume);
-    match p.audio {
-        Audio::None => {}
-        Audio::Mix => {
-            let inputs: String = (0..tracks).map(|i| format!("[0:a:{i}]")).collect();
-            c.args(["-filter_complex", &format!("{inputs}amix=inputs={tracks}:normalize=0:duration=longest,{louder}[a]")]);
-        }
-        _ => {}
+    let level = |track: usize| p.levels[track.min(1)];
+    let limiter = "alimiter=limit=0.97:level=false";
+    if p.audio == Audio::Mix {
+        let each: String = (0..tracks).map(|i| format!("[0:a:{i}]volume={:.3}[t{i}];", level(i as usize))).collect();
+        let inputs: String = (0..tracks).map(|i| format!("[t{i}]")).collect();
+        c.args(["-filter_complex", &format!("{each}{inputs}amix=inputs={tracks}:normalize=0:duration=longest,{limiter}[a]")]);
     }
     c.args(["-map", "0:v:0"]);
     match p.audio {
@@ -360,13 +362,16 @@ fn command(tools: &Tools, source: &Path, p: &Plan, tracks: i64, hdr: bool, route
             c.args(["-map", "0:a", "-c:a", "copy"]);
         }
         Audio::Separate => {
-            c.args(["-map", "0:a", "-af", &louder]);
+            c.args(["-map", "0:a"]);
+            for i in 0..tracks as usize {
+                c.args([&format!("-filter:a:{i}"), &format!("volume={:.3},{limiter}", level(i))]);
+            }
         }
         Audio::Mix => {
             c.args(["-map", "[a]"]);
         }
         Audio::Track(i) => {
-            c.args(["-map", &format!("0:a:{i}"), "-af", &louder]);
+            c.args(["-map", &format!("0:a:{i}"), "-af", &format!("volume={:.3},{limiter}", level(i as usize))]);
         }
     }
     if !matches!(p.audio, Audio::None | Audio::Copy) {
@@ -597,6 +602,20 @@ mod tests {
         assert!(medium.height < short.height, "{medium:?}");
         assert!(long.quality == "poor" && long.height <= 360, "{long:?}");
         assert_eq!(plan(&clip("h264", 1920, 1080, 60.0, 7200.0, 50.0), &limit(1.0)).unwrap_err(), "limit-too-small");
+    }
+
+    #[test]
+    fn the_microphone_has_its_own_level() {
+        let mut item = clip("hevc", 1920, 1080, 60.0, 30.0, 20.0);
+        let quieter = Options { mic: 0.5, ..Default::default() };
+        assert!(plan(&item, &quieter).unwrap().audio == Audio::Copy, "there is no microphone track to change");
+        item.audio_tracks = 2;
+        let p = plan(&item, &quieter).unwrap();
+        assert!(p.audio == Audio::Separate && p.levels == [1.0, 0.5] && p.video == Video::Copy);
+        let cmd = |p: &Plan| format!("{:?}", command(&Tools::new(PathBuf::new()), Path::new("x"), p, 2, false, Route::Cpu, 1.0, Path::new("y")));
+        assert!(cmd(&p).contains("volume=0.500"));
+        let mixed = plan(&item, &Options { volume: 2.0, mic: 0.5, ..limit(20.0) }).unwrap();
+        assert!(cmd(&mixed).contains("[0:a:0]volume=2.000[t0];[0:a:1]volume=0.500[t1];"));
     }
 
     #[test]

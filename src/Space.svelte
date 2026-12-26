@@ -1,16 +1,25 @@
 <script lang="ts">
   import { Star, Trash2 } from "@lucide/svelte";
+  import { invoke } from "@tauri-apps/api/core";
   import { app } from "./lib/app.svelte";
   import { binWithToast } from "./lib/bin";
   import * as f from "./lib/format";
   import { t } from "./lib/i18n";
   import Media from "./Media.svelte";
   import Thumb from "./Thumb.svelte";
+  import Virtual from "./Virtual.svelte";
 
   let picked = $state<Record<number, boolean>>({}), current = $state<number | null>(null), busy = $state(false);
   let items = $derived([...app.items].sort((a, b) => b.size - a.size));
   let chosen = $derived(items.filter((i) => picked[i.id] && !i.favorite));
   let total = $derived(chosen.reduce((s, i) => s + i.size, 0));
+  let rows = $derived(items.map((item) => ({ key: item.id, height: 70, item })));
+  let used = $derived(items.reduce((s, i) => s + i.size, 0));
+  let disk = $state<{ free: number; drive: string } | null>(null);
+  $effect(() => {
+    void items.length;
+    invoke<{ free: number; drive: string }>("disk_space").then((d) => (disk = d)).catch(() => {});
+  });
   let shown = $derived(items.find((i) => i.id === current) ?? items[0]);
 
   async function remove() {
@@ -24,20 +33,21 @@
 
 {#if items.length}
   <div class="space">
-    <header><h1>{t("space")}</h1><p class="dim">{t("spaceIntro")}</p></header>
-    <ul>
-      {#each items as item (item.id)}
+    <header><h1>{t("space")}</h1><p class="dim">{t("spaceIntro")}</p>
+      <p class="sum num">{t("spaceUsed", { n: items.length, size: f.size(used) })}{#if disk}<span>{t("spaceFree", { size: f.size(disk.free), drive: disk.drive })}</span>{/if}</p></header>
+    <div class="list"><Virtual {rows} tag="ul">
+      {#snippet row({ item })}
         <li class={{ on: picked[item.id] && !item.favorite, current: shown?.id === item.id }}>
           {#if item.favorite}<span class="lock" title={t("protectedFile")}><Star size={17} fill="currentColor" /></span>
-          {:else}<input type="checkbox" bind:checked={picked[item.id]} aria-label={f.label(item)} />{/if}
+          {:else}<label class="tick"><input type="checkbox" bind:checked={picked[item.id]} aria-label="{f.label(item)}, {f.day(item)} {item.time_label}" /></label>{/if}
           <button onclick={() => (current = item.id)}>
             <span class="pic"><Thumb {item} /></span>
-            <span class="text"><strong>{f.label(item)}</strong><span class="dim num">{f.day(item)}{item.favorite ? `, ${t("protectedFile")}` : ""}</span></span>
+            <span class="text"><strong>{f.label(item)}</strong><span class="dim num">{f.day(item)} {item.time_label}{f.isClip(item) ? `, ${t("clip")}` : ""}{item.favorite ? `, ${t("protectedFile")}` : ""}</span></span>
             <b class="num">{f.size(item.size)}</b>
           </button>
         </li>
-      {/each}
-    </ul>
+      {/snippet}
+    </Virtual></div>
     <div class="preview">
       {#if shown && !busy}
         <div class="media">{#key shown.id}<Media item={shown} />{/key}</div>
@@ -59,13 +69,16 @@
 <style>
   .space { height: 100%; display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) minmax(280px, 38%); }
   header { grid-column: 1 / -1; padding: 16px 20px 12px; }
-  ul { list-style: none; margin: 0; padding: 2px 8px 12px 20px; overflow-y: auto; }
-  li { display: flex; align-items: center; gap: 12px; padding: 0 10px; border-radius: 8px; content-visibility: auto; contain-intrinsic-size: auto 70px; }
+  .sum { display: flex; gap: 22px; font-weight: 600; padding-top: 8px; }
+  .list { min-height: 0; padding-left: 12px; }
+  li { display: flex; align-items: center; height: 70px; padding-right: 12px; border-radius: 8px; }
   li:hover { background: var(--side); }
   li.current { background: var(--hover); }
   li.on { background: var(--accent-soft); }
-  li input { width: 20px; height: 20px; margin: 0; flex: none; }
-  .lock { width: 20px; display: grid; place-items: center; }
+  /* The whole space around the box can be clicked. */
+  .tick, .lock { flex: none; width: 46px; height: 100%; display: grid; place-items: center; }
+  .tick input { width: 22px; height: 22px; margin: 0; }
+  .lock { display: grid; place-items: center; }
   li button { flex: 1; min-width: 0; display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 13px; align-items: center; padding: 8px 0; border: 0; background: none; text-align: left; }
   .text { display: grid; }
   .text strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

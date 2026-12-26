@@ -449,7 +449,7 @@ pub enum Flag {
     Review,
 }
 
-fn valid_name(name: &str) -> bool {
+pub fn valid_name(name: &str) -> bool {
     const RESERVED: &[&str] = &["con", "prn", "aux", "nul"];
     let base = name.split('.').next().unwrap_or("").trim().to_lowercase();
     let device = RESERVED.contains(&base.as_str())

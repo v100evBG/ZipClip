@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Maximize, Pause, Play, Volume2, VolumeX } from "@lucide/svelte";
+  import { invoke } from "@tauri-apps/api/core";
   import { onMount } from "svelte";
   import { src } from "./lib/app.svelte";
   import { ConvertedSource } from "./lib/converted";
@@ -9,11 +10,13 @@
   import Zoom from "./Zoom.svelte";
 
   // The parent recreates this component for each file ({#key}), so the item never changes here.
-  let { item, autoplay = false, muted = false, loop = false, zoomed = $bindable(false), time = $bindable(0), range, gain = 1 }: {
+  let { item, autoplay = false, muted = false, loop = false, zoomed = $bindable(false), time = $bindable(0), range, gain = 1, mic = 1 }: {
     item: Item; autoplay?: boolean; muted?: boolean; loop?: boolean; zoomed?: boolean; time?: number;
     /** While trimming, playback stays inside this part and the trim timeline replaces the slider. */
     range?: { start: number; end: number };
     gain?: number;
+    /** Level of a separate microphone track. */
+    mic?: number;
   } = $props();
 
   let video: HTMLVideoElement, box: HTMLDivElement;
@@ -30,6 +33,31 @@
     if (autoplay) video.play().catch(() => {});
   }
 
+  // Players only play the first sound track, so a separate microphone plays from its own file, in step with the video.
+  let voice: HTMLAudioElement | null = null, asked = false;
+  $effect(() => {
+    if (quiet || asked || item.audio_tracks < 2) return;
+    asked = true;
+    invoke<string>("microphone", { id: item.id }).then((path) => {
+      if (!video) return;
+      const audio = new Audio();
+      audio.crossOrigin = "anonymous";
+      audio.src = src(path, item);
+      voice = audio;
+      hasVoice = true;
+      follow();
+    }).catch(() => {});
+  });
+  let hasVoice = $state(false);
+  function follow() {
+    if (!voice || !video) return;
+    voice.muted = quiet;
+    if (Math.abs(voice.currentTime - video.currentTime) > 0.08) voice.currentTime = video.currentTime;
+    const go = !video.paused && !video.seeking && video.readyState > 2;
+    if (go && voice.paused) voice.play().catch(() => {});
+    if (!go && !voice.paused) voice.pause();
+  }
+
   onMount(() => {
     // Kept for closing: by then Svelte has already cleared `video`.
     const element = video;
@@ -44,6 +72,7 @@
     return () => {
       if (converted) converted.close();
       else { element.removeAttribute("src"); element.load(); }
+      voice?.pause();
       mixer?.context.close();
     };
   });
@@ -70,6 +99,7 @@
   function tick() {
     if (!video) return;
     time = video.currentTime;
+    follow();
     if (range && !video.paused && time >= range.end) {
       video.pause();
       video.currentTime = time = range.end;
@@ -83,21 +113,29 @@
   });
 
   // Players can't go above 100%, so louder previews go through the browser's audio mixer.
-  let mixer: { context: AudioContext; node: GainNode } | null = null;
+  let mixer: { context: AudioContext; node: GainNode; out: AudioNode; voice?: GainNode } | null = null;
   $effect(() => {
-    if (!mixer && gain === 1) return;
+    const micLevel = mic, withVoice = hasVoice;
+    if (!mixer && gain === 1 && (micLevel === 1 || !withVoice)) return;
     if (!mixer) {
       const context = new AudioContext(), node = context.createGain(), limiter = context.createDynamicsCompressor();
       limiter.threshold.value = -1; limiter.knee.value = 0; limiter.ratio.value = 20; limiter.attack.value = 0.002;
       context.createMediaElementSource(video).connect(node).connect(limiter).connect(context.destination);
-      mixer = { context, node };
+      mixer = { context, node, out: limiter };
     }
     mixer.node.gain.value = gain;
+    if (withVoice && voice) {
+      if (!mixer.voice) {
+        mixer.voice = mixer.context.createGain();
+        mixer.context.createMediaElementSource(voice).connect(mixer.voice).connect(mixer.out);
+      }
+      mixer.voice.gain.value = micLevel;
+    }
     mixer.context.resume();
   });
 
   function key(e: KeyboardEvent) {
-    if (e.key !== " " || (e.target as HTMLElement).closest("input, select, button")) return;
+    if (e.key !== " " || (e.target as HTMLElement).closest("input, select, button, dialog")) return;
     e.preventDefault();
     toggle();
   }
@@ -110,8 +148,8 @@
     <Zoom bind:zoomed>
       <!-- svelte-ignore a11y_media_has_caption, a11y_click_events_have_key_events -->
       <video bind:this={video} crossorigin="anonymous" {loop} preload="metadata" onclick={() => !zoomed && toggle()} onloadedmetadata={metadata} onerror={trouble}
-        ontimeupdate={tick} onplay={() => (paused = false)} onpause={() => (paused = true)}
-        onwaiting={() => (waiting = true)} onplaying={ready} oncanplay={ready}></video>
+        ontimeupdate={tick} onplay={() => (paused = false)} onpause={() => { paused = true; follow(); }} onseeked={follow}
+        onwaiting={() => { waiting = true; voice?.pause(); }} onplaying={() => { ready(); follow(); }} oncanplay={ready}></video>
     </Zoom>
     {#if failed}<p class="msg">{t("previewFailed")}</p>
     {:else if converting || waiting}<p class="msg small">{t("converting")}</p>{/if}
@@ -121,9 +159,9 @@
       {#if paused}<Play size={19} fill="currentColor" />{:else}<Pause size={19} fill="currentColor" />{/if}
     </button>
     <span class="num">{clock(time)}</span>
-    {#if range}<span class="gap"></span>{:else}<input type="range" min="0" max={duration || 1} step="0.05" value={time} disabled={failed} aria-label={t("position")} aria-valuetext={clock(time)} oninput={(e) => seek(+e.currentTarget.value)} />
+    {#if range}<span class="gap"></span>{:else}<input type="range" min="0" max={duration || 1} step="0.05" value={time} style:--at="{time / (duration || 1) * 100}%" disabled={failed} aria-label={t("position")} aria-valuetext={clock(time)} oninput={(e) => seek(+e.currentTarget.value)} />
     <span class="num">{clock(duration)}</span>{/if}
-    <button onclick={() => { quiet = !quiet; video.muted = quiet; }} aria-label={t(quiet ? "unmute" : "mute")} title={t(quiet ? "unmute" : "mute")}>
+    <button onclick={() => { quiet = !quiet; video.muted = quiet; follow(); }} aria-label={t(quiet ? "unmute" : "mute")} title={t(quiet ? "unmute" : "mute")}>
       {#if quiet}<VolumeX size={19} />{:else}<Volume2 size={19} />{/if}
     </button>
     <button onclick={() => (document.fullscreenElement ? document.exitFullscreen() : box.requestFullscreen())} aria-label={t("fullscreen")} title={t("fullscreen")}><Maximize size={18} /></button>
@@ -142,7 +180,7 @@
   .controls button { width: 36px; height: 36px; display: grid; place-items: center; border: 0; border-radius: 7px; background: none; }
   .controls button:hover:not(:disabled) { background: #33373e; }
   .controls button:focus-visible, .controls input:focus-visible { outline-color: #fff; }
-  .controls input { flex: 1; width: 0; min-width: 40px; accent-color: #fff; }
+  .controls input { flex: 1; width: 0; min-width: 40px; --from: #fff; --rest: #fff; --knob: #fff; }
   .controls span { font-size: 13px; }
   .gap { flex: 1; }
 </style>

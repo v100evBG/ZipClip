@@ -8,13 +8,13 @@
   import Media from "./Media.svelte";
   import Thumb from "./Thumb.svelte";
 
-  let stage = $state<"pick" | "go" | "finish">("pick"), by = $state("byMonth"), kind = $state("");
+  let stage = $state<"pick" | "go" | "finish">("pick"), by = $state("byMonth"), kind = $state(""), source = $state("recordings");
   let queue = $state<number[]>([]), pos = $state(0);
   let dx = $state(0), dragging = $state(false), leaving = $state(0), zoomed = $state(false), busy = $state(false);
   let from = 0;
 
   // Favourites never show up here: they are always kept.
-  let pool = $derived(app.items.filter((i) => !i.favorite && i.status === 1 && (!kind || i.kind === kind)));
+  let pool = $derived(app.items.filter((i) => !i.favorite && i.status === 1 && (!source || f.isClip(i) === (source === "clips")) && (!kind || i.kind === kind)));
   let marked = $derived(app.items.filter((i) => i.review === 2 && !i.favorite));
   const bytes = (list: Item[]) => f.size(list.reduce((s, i) => s + i.size, 0));
 
@@ -95,6 +95,7 @@
     {/if}
     <div class="tools">
       <select bind:value={kind} aria-label={t("showOnly")}><option value="">{t("everything")}</option><option value="video">{t("videos")}</option><option value="image">{t("images")}</option></select>
+      <select bind:value={source} aria-label={t("showOnly")}><option value="recordings">{t("sourceRec")}</option><option value="clips">{t("sourceClips")}</option><option value="">{t("sourceAll")}</option></select>
       {#each ["byMonth", "byGameTab", "bySizeTab"] as const as k (k)}<button class={["btn", { on: by === k }]} aria-pressed={by === k} onclick={() => (by = k)}>{t(k)}</button>{/each}
     </div>
     <div class="groups">
