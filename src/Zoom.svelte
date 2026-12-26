@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  /** Scroll to zoom around the pointer, drag to move, double-click to toggle. */
-  let { children, zoomed = $bindable(false) }: { children: Snippet; zoomed?: boolean } = $props();
+  /** Scroll to zoom around the pointer, drag to move, double-click to toggle, unless `ondouble` does something else. */
+  let { children, zoomed = $bindable(false), ondouble }: { children: Snippet; zoomed?: boolean; ondouble?: () => void } = $props();
   let box: HTMLDivElement;
   let scale = $state(1), x = $state(0), y = $state(0), dragging = $state(false);
   $effect(() => { zoomed = scale > 1; });
@@ -39,7 +39,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class={["zoom", { dragging, can: scale > 1 }]} bind:this={box} onwheel={wheel} onpointerdown={down} onpointermove={move}
-  onpointerup={() => (dragging = false)} onpointercancel={() => (dragging = false)} ondblclick={(e) => set(scale > 1 ? 1 : 2.5, e.clientX, e.clientY)}>
+  onpointerup={() => (dragging = false)} onpointercancel={() => (dragging = false)} ondblclick={(e) => (scale === 1 && ondouble ? ondouble() : set(scale > 1 ? 1 : 2.5, e.clientX, e.clientY))}>
   <div class="inner" style:transform="translate({x}px, {y}px) scale({scale})">{@render children()}</div>
 </div>
 

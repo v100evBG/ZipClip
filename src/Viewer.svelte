@@ -1,11 +1,12 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import { ArrowLeft, Camera, ChevronLeft, ChevronRight, Download, FolderOpen, Link, Pencil, Star, Trash2 } from "@lucide/svelte";
+  import { ArrowLeft, Camera, ChevronLeft, ChevronRight, Download, FolderOpen, Link, Minimize, Pencil, Star, Trash2 } from "@lucide/svelte";
   import { app, refresh, replace, setFavorite, toast } from "./lib/app.svelte";
   import { binWithToast } from "./lib/bin";
   import * as f from "./lib/format";
   import { errorText, exportError, t } from "./lib/i18n";
   import { ask, job, showResult } from "./lib/job.svelte";
+  import { stage, toggleFull, wake } from "./lib/playback.svelte";
   import type { Done, Item } from "./lib/types";
   import { untrack } from "svelte";
   import ExportPanel from "./ExportPanel.svelte";
@@ -22,7 +23,7 @@
   let busy = $state(false);
   let released = $derived(busy || (job.running && job.kind === "replace" && job.request?.item.id === app.viewer?.id));
   let start = $state(0), end = $state(0), time = $state(0), volume = $state(1), mic = $state(1);
-  let player = $state<Player>();
+  let player = $state<Player>(), media = $state<HTMLDivElement>();
 
   $effect(() => { if (app.viewer && !item && !released) app.viewer = null; });
   // Start fresh for each file, but not when the same file is merely renamed or read again.
@@ -42,6 +43,12 @@
   function step(by: number) {
     const id = app.viewer?.ids[at + by];
     if (id !== undefined && app.viewer) app.viewer = { ...app.viewer, id };
+    wake();
+  }
+  /** Moving the position keeps the video playing. Moving a handle stops it, to show the exact frame. */
+  function jump(to: number, head: boolean) {
+    if (!head || to < start || to >= end) player?.pause();
+    player?.seek(to);
   }
   async function rename() {
     if (!item || released) return;
@@ -86,8 +93,11 @@
   function key(e: KeyboardEvent) {
     if (job.open || (e.target as HTMLElement).closest("input, select")) return;
     if (e.key === "Escape" && !document.fullscreenElement) app.viewer = null;
-    if (e.key === "ArrowLeft") step(-1);
-    if (e.key === "ArrowRight") step(1);
+    // In a video the arrows move through the video itself.
+    const picture = item?.kind === "image";
+    if (e.key === "PageUp" || (picture && e.key === "ArrowLeft")) { e.preventDefault(); step(-1); }
+    if (e.key === "PageDown" || (picture && e.key === "ArrowRight")) { e.preventDefault(); step(1); }
+    if (picture && !e.ctrlKey && !e.repeat && (e.code === "KeyF" || e.key === "F11")) { e.preventDefault(); toggleFull(media!); }
     if (e.key === "F2") { e.preventDefault(); nameBox?.focus(); }
   }
   let info = $derived(item && [
@@ -110,20 +120,29 @@
         <Pencil size={15} />
       </label>
       <span class="steps">
-        <button class="btn icon" disabled={at <= 0} aria-label={t("previous")} title={t("previous")} onclick={() => step(-1)}><ChevronLeft size={19} /></button>
-        <button class="btn icon" disabled={at >= app.viewer!.ids.length - 1} aria-label={t("next")} title={t("next")} onclick={() => step(1)}><ChevronRight size={19} /></button>
+        <button class="btn icon" disabled={at <= 0} aria-label={t("previous")} title="{t('previous')} (Page Up)" onclick={() => step(-1)}><ChevronLeft size={19} /></button>
+        <button class="btn icon" disabled={at >= app.viewer!.ids.length - 1} aria-label={t("next")} title="{t('next')} (Page Down)" onclick={() => step(1)}><ChevronRight size={19} /></button>
       </span>
     </header>
     <p class="error" id="name-error" role="alert">{error}</p>
     <div class="body">
       <div class="left">
-        <div class="media">
+        <div class="media" bind:this={media} data-fullscreen>
           {#if !released}{#key item.id}
-            {#if editable}<Player bind:this={player} {item} autoplay={app.settings.autoplay} range={{ start, end }} gain={volume} {mic} bind:time />{:else}<Media {item} autoplay={app.settings.autoplay} />{/if}
+            {#if editable}<Player bind:this={player} {item} autoplay={app.settings.autoplay} range={{ start, end }} gain={volume} {mic} arrows bind:time />{:else}<Media {item} autoplay={app.settings.autoplay} arrows />{/if}
           {/key}{:else}<div class="wait"></div>{/if}
+          {#if stage.full}
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <div class={["over", { idle: stage.idle }]} onmousedown={(e) => e.preventDefault()}>
+              <p><b>{f.label(item)}</b><span class="num">{t("progress", { n: at + 1, total: app.viewer!.ids.length })}</span></p>
+              {#if item.kind === "image"}<button class="leave" data-stay aria-label={t("exitFull")} title="{t('exitFull')} (F)" onclick={() => toggleFull(media!)}><Minimize size={22} /></button>{/if}
+              {#if at > 0}<button class="prev" data-stay aria-label={t("previous")} title="{t('previous')} (Page Up)" onclick={() => step(-1)}><ChevronLeft size={34} /></button>{/if}
+              {#if at < app.viewer!.ids.length - 1}<button class="next" data-stay aria-label={t("next")} title="{t('next')} (Page Down)" onclick={() => step(1)}><ChevronRight size={34} /></button>{/if}
+            </div>
+          {/if}
         </div>
         {#if editable}
-          {#key item.id}<Timeline {item} bind:start bind:end {time} onseek={(to) => { player?.pause(); player?.seek(to); }} />{/key}
+          {#key item.id}<Timeline {item} bind:start bind:end {time} onseek={jump} />{/key}
           <div class="row">
             <button class="btn" onclick={() => (start = Math.min(time, end - 0.5))} disabled={time > end - 0.5}>{t("startHere")}</button>
             <button class="btn" onclick={() => (end = Math.max(time, start + 0.5))} disabled={time < start + 0.5}>{t("endHere")}</button>
@@ -175,6 +194,22 @@
   .body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 284px; gap: 20px; }
   .left { min-height: 0; display: flex; flex-direction: column; gap: 10px; }
   .media { flex: 1; min-height: 0; }
+  .media:fullscreen { background: #000; }
+  .media:fullscreen :global(.pic) { border-radius: 0; background: #000; }
+  /* Sits on top of the file in full screen and lets clicks through between its buttons. */
+  .over { position: absolute; inset: 0; pointer-events: none; color: #fff; transition: opacity 200ms ease-out; }
+  .over.idle { opacity: 0; }
+  .over p { display: flex; gap: 16px; align-items: baseline; max-width: none; padding: 18px 80px 40px 28px; background: linear-gradient(rgb(0 0 0 / 0.72), transparent); font-size: 17px; }
+  .over b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .over span { flex: none; font-size: 14px; }
+  .over button { position: absolute; display: grid; place-items: center; width: 56px; height: 56px; padding: 0; border: 0; border-radius: 50%; background: rgb(0 0 0 / 0.5); pointer-events: auto; }
+  .over button:hover { background: rgb(60 64 72 / 0.85); }
+  .over button:focus-visible { outline-color: #fff; }
+  .over.idle button { pointer-events: none; }
+  .prev, .next { top: calc(50% - 28px); }
+  .prev { left: 24px; }
+  .next { right: 24px; }
+  .over .leave { top: 12px; right: 24px; width: 44px; height: 44px; }
   .wait { height: 100%; border-radius: 9px; background: #0b0c0e; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .push { margin-left: auto; }

@@ -53,6 +53,9 @@ progress { width: 100%; height: 8px; border: 0; border-radius: 4px; overflow: hi
 progress::-webkit-progress-bar { background: var(--hover); }
 progress::-webkit-progress-value { background: var(--accent-line); transition: width 200ms linear; }
 
+/* Full screen with nothing happening, see playback.svelte.ts. */
+:root[data-idle] :fullscreen, :root[data-idle] :fullscreen * { cursor: none; }
+
 .thumb { position: relative; aspect-ratio: 16 / 9; border-radius: 7px; overflow: hidden; background: var(--hover); display: grid; place-items: center; color: var(--dim); }
 .thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 

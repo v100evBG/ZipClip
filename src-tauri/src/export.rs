@@ -552,7 +552,9 @@ pub fn temp_file(folder: &Path, ext: &str) -> Result<PathBuf, String> {
 
 /// Saves one frame at full size, in normal colours.
 pub fn save_frame(tools: &Tools, item: &Item, at: f64, out: &Path) -> Result<(), String> {
-    let at = at.clamp(0.0, (item.duration - 0.05).max(0.0));
+    // FFmpeg takes the first frame that starts after the given time, but the player shows the one that started before it.
+    let shown = at - 0.9 / if item.fps > 0.0 { item.fps } else { 60.0 };
+    let at = shown.clamp(0.0, (item.duration - 0.05).max(0.0));
     let mut cmd = tools.ffmpeg();
     cmd.args(["-ss", &format!("{at:.4}"), "-i"]).arg(&item.path).args(["-map", "0:v:0", "-frames:v", "1"]);
     if item.hdr {

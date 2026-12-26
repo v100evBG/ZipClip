@@ -5,13 +5,13 @@
   import type { Item } from "./lib/types";
   import Player from "./Player.svelte";
   import Zoom from "./Zoom.svelte";
-  let { item, autoplay = false, muted = false, loop = false, zoomed = $bindable(false) }:
-    { item: Item; autoplay?: boolean; muted?: boolean; loop?: boolean; zoomed?: boolean } = $props();
+  let { item, autoplay = false, muted = false, loop = false, zoomed = $bindable(false), arrows = false }:
+    { item: Item; autoplay?: boolean; muted?: boolean; loop?: boolean; zoomed?: boolean; arrows?: boolean } = $props();
   let failed = $state(false);
 </script>
 
 {#if item.kind === "video"}
-  <Player {item} {autoplay} {muted} {loop} bind:zoomed />
+  <Player {item} {autoplay} {muted} {loop} {arrows} bind:zoomed />
 {:else}
   <div class="pic">
     {#await invoke<string>("viewable_image", { id: item.id })}<p class="msg">{t("converting")}</p>{:then path}

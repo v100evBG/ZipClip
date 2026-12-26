@@ -14,6 +14,7 @@ ZipClip tells you when there is a new version, and **Update now** installs it.
 ## What it does
 
 - **Library:** finds videos and screenshots in your ShadowPlay folder. Search by name, game or date, show only recordings or only your clips, and sort, filter and group by date, game, size, length, resolution or video format.
+- **Watch:** skip back and forward, change the speed from 0.25× to 4×, step frame by frame, and go through your files without leaving full screen.
 - **Trim:** drag the handles on the timeline. A quick cut keeps the exact quality, an exact cut starts on the very frame you chose.
 - **Make it fit:** pick Discord's free limit or any size, and the result always stays under it. Separate sound levels for the game and the microphone, video format, resolution, frame rate and audio tracks are there if you need them.
 - **Share:** drag any file into Discord or copy it and paste, with no smaller copy needed if it already fits. Or get a [filebin.net](https://filebin.net) link with one click. Anyone with the link can download or delete the file, and it expires after about a week.
@@ -26,6 +27,22 @@ ZipClip tells you when there is a new version, and **Update now** installs it.
 Deleted files go to the Recycle Bin and **Undo** brings them back. Originals are never edited. New clips are saved in `Videos\ZipClip` unless you choose another folder. Your files never leave your PC unless you press **Get a link**. The app can also ask GitHub if there is a new version, which you can turn off in Settings.
 
 It reads H.264, HEVC and AV1 recordings, including HDR and separate microphone tracks, and PNG, JPEG, JPEG XR and EXR screenshots. Videos that Windows can't play are converted while you watch. On the first start ZipClip checks for H.264, H.265 and AV1 support and links to downloads for anything missing.
+
+## Keys while watching
+
+| Key | What it does |
+| --- | --- |
+| Space or K | Play and pause |
+| ← → | 5 seconds back or forward |
+| J L | 10 seconds back or forward |
+| , . | One frame back or forward |
+| < > | Slower or faster |
+| ↑ ↓, M | Volume, sound off |
+| 0 to 9, Home, End | Jump to a part of the video |
+| F, F11 or double-click | Full screen |
+| Page Up, Page Down | Previous or next file |
+
+In **Keep or delete** the arrows decide, so there they only move through the video in full screen. In **Free up space** the arrows, numbers, Home and End also work only in full screen.
 
 ## Requirements
 

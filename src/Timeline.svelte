@@ -6,7 +6,8 @@
   import type { Item } from "./lib/types";
 
   let { item, start = $bindable(), end = $bindable(), time, onseek }:
-    { item: Item; start: number; end: number; time: number; onseek: (to: number) => void } = $props();
+    { item: Item; start: number; end: number; time: number; /** `head` is true when only the position moves and not one of the handles. */
+      onseek: (to: number, head: boolean) => void } = $props();
 
   const COUNT = 12, SHORTEST = 0.5;
   let bar: HTMLDivElement;
@@ -40,7 +41,7 @@
     const least = Math.min(SHORTEST, item.duration);
     if (which === "start") start = Math.max(0, Math.min(to, end - least));
     else end = Math.min(item.duration, Math.max(to, start + least));
-    onseek(which === "start" ? start : end);
+    onseek(which === "start" ? start : end, false);
   }
   function at(e: PointerEvent) {
     const r = bar.getBoundingClientRect();
@@ -56,7 +57,7 @@
   }
   function move(e: PointerEvent) {
     if (!holding) return;
-    if (holding === "head") onseek(at(e));
+    if (holding === "head") onseek(at(e), true);
     else set(holding, at(e));
   }
   function key(e: KeyboardEvent, which: "start" | "end") {

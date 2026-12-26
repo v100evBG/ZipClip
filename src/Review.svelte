@@ -78,8 +78,9 @@
   }
   function key(e: KeyboardEvent) {
     if (stage !== "go" || (e.target as HTMLElement).closest("input, select")) return;
-    if (e.key === "ArrowRight") decide(1);
-    if (e.key === "ArrowLeft" || e.key === "Delete") decide(2);
+    // In full screen the arrows move through the video instead.
+    if (e.key === "ArrowRight" && !document.fullscreenElement) decide(1);
+    if ((e.key === "ArrowLeft" && !document.fullscreenElement) || e.key === "Delete") decide(2);
     if (e.key === "Backspace" || (e.ctrlKey && e.key === "z")) undo();
     if (e.key === "Escape" && !document.fullscreenElement) stage = "pick";
   }
