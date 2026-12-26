@@ -59,6 +59,14 @@
     <label class="check"><input type="checkbox" checked={app.settings.autoplay} onchange={(e) => saveSettings({ autoplay: e.currentTarget.checked })} />{t("autoplay")}</label>
   </div>
   <div class="row">
+    <h2>{t("surprise")}</h2>
+    <div class="line">
+      {#each [["all", "surpriseAll"], ["favorites", "favorites"], ["clips", "sourceClips"]] as const as [value, label] (value)}
+        <button class={["btn", { on: app.settings.surprise === value }]} aria-pressed={app.settings.surprise === value} onclick={() => saveSettings({ surprise: value })}>{t(label)}</button>
+      {/each}
+    </div>
+  </div>
+  <div class="row">
     <h2>{t("language")}</h2>
     <div><select aria-label={t("language")} value={app.settings.lang} onchange={(e) => saveSettings({ lang: e.currentTarget.value as Settings["lang"] })}><option value="en">English</option><option value="bg">Български</option></select></div>
   </div>

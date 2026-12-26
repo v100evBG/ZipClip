@@ -13,7 +13,7 @@ export interface Item {
 }
 export interface Settings {
   folder: string | null; lang: "en" | "bg"; theme: "system" | "light" | "dark"; accent: string | null;
-  clips_folder: string | null; discord: "free" | "basic" | "nitro"; autoplay: boolean; check_updates: boolean; update_repo: string; codecs_checked: boolean;
+  clips_folder: string | null; discord: "free" | "basic" | "nitro"; autoplay: boolean; surprise: "all" | "favorites" | "clips"; check_updates: boolean; update_repo: string; codecs_checked: boolean;
 }
 /** Which video formats Windows can play. */
 export interface Codecs { h264: boolean; hevc: boolean; av1: boolean; newest_hevc: boolean }

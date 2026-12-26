@@ -1,12 +1,13 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { isClip } from "./format";
 import { t, updateError } from "./i18n";
 import { applyTheme } from "./theme";
 import type { Codecs, Item, Link, Settings, View } from "./types";
 
 class App {
   ready = $state(false);
-  settings = $state<Settings>({ folder: null, lang: "en", theme: "system", accent: null, clips_folder: null, discord: "free", autoplay: true, check_updates: true, update_repo: "", codecs_checked: false });
+  settings = $state<Settings>({ folder: null, lang: "en", theme: "system", accent: null, clips_folder: null, discord: "free", autoplay: true, surprise: "all", check_updates: true, update_repo: "", codecs_checked: false });
   suggested = $state<string | null>(null);
   defaultClips = $state("");
   version = $state("");
@@ -148,13 +149,13 @@ export async function setTrim(id: number, trim_start: number, trim_end: number) 
   await invoke("set_trim", { id, start: trim_start, end: trim_end });
 }
 
-const MONTH = 30 * 86_400;
-/** Plays a random old favorite. "Next" goes on to another one. */
+/** Plays a random video of the kind chosen in Settings. "Next" goes on to another one. */
 export function surprise() {
-  const all = app.items.filter((i) => i.favorite && i.kind === "video" && i.status === 1);
-  const old = all.filter((i) => i.taken < Date.now() / 1000 - MONTH);
-  const ids = (old.length ? old : all).map((i) => i.id);
-  if (!ids.length) return toast(t("surpriseNone"));
+  const from = app.settings.surprise;
+  const ids = app.items
+    .filter((i) => i.kind === "video" && i.status === 1 && (from === "all" || (from === "favorites" ? i.favorite : isClip(i))))
+    .map((i) => i.id);
+  if (!ids.length) return toast(t(from === "favorites" ? "surpriseNone" : from === "clips" ? "surpriseNoClips" : "emptyTitle"));
   for (let i = ids.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [ids[i], ids[j]] = [ids[j], ids[i]];

@@ -35,6 +35,8 @@ struct Settings {
     /// Size limit of the person's Discord account: free, basic or nitro.
     discord: String,
     autoplay: bool,
+    /// What "Surprise me" picks from: all, favorites or clips.
+    surprise: String,
     check_updates: bool,
     /// Another GitHub repository to get updates from. Empty uses the official one.
     update_repo: String,
@@ -52,6 +54,7 @@ impl Default for Settings {
             clips_folder: None,
             discord: "free".into(),
             autoplay: true,
+            surprise: "all".into(),
             check_updates: true,
             update_repo: String::new(),
             codecs_checked: false,
