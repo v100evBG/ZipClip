@@ -13,6 +13,7 @@ export const CHANGELOG: { version: string; en: string[]; bg: string[] }[] = [
       "Double-click a video in Free up space to open it.",
       "Show in folder and Delete buttons on every video in the library.",
       "This change log.",
+      "Setup shows how much space FFmpeg and ZipClip take.",
     ],
     bg: [
       "Текст, стрелки, рамки и замъгляване върху видеата.",
@@ -25,6 +26,7 @@ export const CHANGELOG: { version: string; en: string[]; bg: string[] }[] = [
       "Двойно щракване върху видео в „Освободи място“ го отваря.",
       "Бутони за папката и за изтриване на всяко видео в библиотеката.",
       "Този списък с промени.",
+      "Инсталаторът показва колко място заемат FFmpeg и ZipClip.",
     ],
   },
   {

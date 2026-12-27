@@ -143,7 +143,7 @@
   .warn { display: flex; gap: 9px; padding: 10px 12px; border-radius: 8px; background: var(--bad-soft); }
   .warn :global(svg) { color: var(--bad); margin-top: 1px; }
   .hosts { display: grid; gap: 8px; }
-  .btn.host { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-content: center; gap: 1px; padding: 8px 12px; text-align: center; white-space: normal; overflow-wrap: anywhere; }
+  .btn.host { display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch; justify-items: start; align-content: center; gap: 1px; padding: 8px 12px; text-align: left; white-space: normal; overflow-wrap: anywhere; }
   .host small { font-size: 13px; color: var(--dim); }
   .pair { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
   .pair label { font-weight: 400; font-size: 13px; align-content: center; gap: 3px; }

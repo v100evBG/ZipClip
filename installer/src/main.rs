@@ -11,7 +11,7 @@ use release::Release;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Only files signed with the matching private key are ever started.
 const PUBLIC_KEY: &str = "RWTEe5xgh3J+DcepktrxwJpqzdk7WjZuP4zPw0+Sp2IvAqUflvNefCqD";
@@ -39,6 +39,9 @@ pub enum Step {
 }
 
 pub type Progress = Arc<Mutex<Step>>;
+
+/// What FFmpeg and ZipClip itself take once installed, in bytes, when the release says.
+pub static SIZES: OnceLock<(u64, u64)> = OnceLock::new();
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -107,6 +110,10 @@ fn install(options: &Options, progress: &Progress) -> Result<(), String> {
         let new = temp.0.join(SETUP);
         save(&newest, SETUP, key, &new, progress)?;
         return hand_over(&new, options);
+    }
+
+    if let Some(sizes) = small::sizes(&newest, key) {
+        let _ = SIZES.set(sizes);
     }
 
     if options.update && small::update(&newest, key, progress).is_some() {

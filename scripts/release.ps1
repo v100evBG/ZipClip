@@ -12,6 +12,10 @@ function Confirm-Ok($what) { if ($LASTEXITCODE) { throw "$what failed." } }
 
 $version = Get-Version 'src-tauri\Cargo.toml'
 if ($version -ne (Get-Version 'installer\Cargo.toml')) { throw 'src-tauri\Cargo.toml and installer\Cargo.toml must have the same version.' }
+# What is new in this version, from the list the app itself shows.
+$entry = [regex]::Match([IO.File]::ReadAllText("$root\src\lib\changelog.ts"), "(?s)version: `"$([regex]::Escape($version))`",\s*en: \[(.*?)\],\s*bg:")
+$added = [regex]::Matches($entry.Groups[1].Value, '"((?:[^"\\]|\\.)*)"') | ForEach-Object { "- $($_.Groups[1].Value)" }
+if (-not $added) { throw "src\lib\changelog.ts has nothing for $version." }
 if (-not (Test-Path $Key)) { throw "The signing key is not at $Key. Installed copies only accept updates signed with it." }
 if (-not (Test-Path 'src-tauri\resources\ffmpeg\ffmpeg.exe')) { throw 'Run scripts\get-ffmpeg.ps1 first.' }
 if ($Publish) {
@@ -74,7 +78,7 @@ if (-not $Publish) { return }
 
 $headers = @{ Authorization = "Bearer $token"; Accept = 'application/vnd.github+json'; 'User-Agent' = 'ZipClip-release' }
 $api = "https://api.github.com/repos/$repo/releases"
-$notes = "Download **ZipClip-Setup.exe** and open it. It gets the newest version and installs it.`n`nWindows may warn about an unknown publisher. Press **More info**, then **Run anyway**."
+$notes = "## New in $version`n`n$($added -join "`n")`n`n## Install`n`nDownload **ZipClip-Setup.exe** and open it. It gets the newest version and installs it.`n`nWindows may warn about an unknown publisher. Press **More info**, then **Run anyway**."
 $body = @{ tag_name = "v$version"; target_commitish = (git rev-parse HEAD); name = "ZipClip $version"; body = $notes; draft = $true } | ConvertTo-Json
 $release = Invoke-RestMethod $api -Method Post -Headers $headers -Body $body -ContentType 'application/json'
 # It stays a draft until every file is there, so nobody gets half a release.

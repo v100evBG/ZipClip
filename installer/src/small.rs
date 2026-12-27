@@ -178,6 +178,18 @@ fn put(folder: &Path, mut files: Vec<(String, Vec<u8>)>) -> std::io::Result<()> 
     result
 }
 
+/// How much room FFmpeg and ZipClip itself take once installed, in bytes, from the release's signed list.
+pub fn sizes(newest: &Release, key: Option<&str>) -> Option<(u64, u64)> {
+    let list = read_list(&fetch(newest, &format!("ZipClip_{}_files.json", newest.version), key, |_, _| {}).ok()?)?;
+    Some(split(&list))
+}
+
+fn split(list: &[Listed]) -> (u64, u64) {
+    let (ffmpeg, app): (Vec<&Listed>, Vec<&Listed>) = list.iter().partition(|f| f.path.starts_with("ffmpeg/"));
+    let total = |files: Vec<&Listed>| files.iter().map(|f| f.size).sum();
+    (total(ffmpeg), total(app))
+}
+
 /// None means nothing was changed that matters, and the full package has to do it.
 pub fn update(newest: &Release, key: Option<&str>, progress: &Progress) -> Option<()> {
     let (folder, _) = installed()?;
@@ -246,6 +258,11 @@ mod tests {
         assert!(unpack(&pack(b"wrong"), &file).is_none());
         assert!(unpack(&pack(&[0; 100_000]), &file).is_none());
         assert!(unpack(b"not packed", &file).is_none());
+    }
+
+    #[test]
+    fn ffmpeg_is_counted_apart() {
+        assert_eq!(split(&[listed(APP, b"12345"), listed("ffmpeg/ffmpeg.exe", b"123"), listed("setup/s.exe", b"1")]), (3, 6));
     }
 
     #[test]

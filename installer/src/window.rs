@@ -1,6 +1,6 @@
 //! The one small window: a standard Windows dialog with a progress bar.
 
-use crate::{Options, Progress, Step};
+use crate::{Options, Progress, Step, SIZES};
 use windows::core::{HRESULT, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, S_FALSE, S_OK, WPARAM};
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
@@ -22,6 +22,17 @@ struct Open<'a> {
 
 fn pick(options: &Options, en: &'static str, bg: &'static str) -> &'static str {
     if options.bulgarian { bg } else { en }
+}
+
+/// A line under the progress text saying how much room the parts take.
+fn room(options: &Options) -> String {
+    let Some(&(ffmpeg, app)) = SIZES.get() else { return String::new() };
+    let mb = |n: u64| (n as f64 / 1e6).round() as u64;
+    if options.bulgarian {
+        format!("\n\nМясто на компютъра: FFmpeg (за видеата) {} MB, ZipClip {} MB.", mb(ffmpeg), mb(app))
+    } else {
+        format!("\n\nSpace on your PC: FFmpeg (video tools) {} MB, ZipClip {} MB.", mb(ffmpeg), mb(app))
+    }
 }
 
 fn icon() -> HICON {
@@ -111,9 +122,9 @@ unsafe extern "system" fn on_event(window: HWND, event: TASKDIALOG_NOTIFICATIONS
                     Step::Downloading { done, total } => {
                         let mb = |n: u64| format!("{:.1}", n as f64 / 1e6).replace('.', if open.options.bulgarian { "," } else { "." });
                         let text = if open.options.bulgarian { format!("Изтеглени {} от {} MB", mb(*done), mb(*total)) } else { format!("Downloaded {} of {} MB", mb(*done), mb(*total)) };
-                        (text, Some(*done * 100 / (*total).max(1)))
+                        (text + &room(open.options), Some(*done * 100 / (*total).max(1)))
                     }
-                    Step::Installing => (pick(open.options, "Almost done. ZipClip will open by itself.", "Почти готово. ZipClip ще се отвори сам.").to_string(), None),
+                    Step::Installing => (pick(open.options, "Almost done. ZipClip will open by itself.", "Почти готово. ZipClip ще се отвори сам.").to_string() + &room(open.options), None),
                     Step::Finished(result) => {
                         open.result = Some(std::mem::replace(result, Ok(())));
                         drop(step);
