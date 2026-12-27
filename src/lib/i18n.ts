@@ -2,8 +2,8 @@ import { app } from "./app.svelte";
 
 const en = {
   library: "Library", review: "Keep or delete", space: "Free up space", settings: "Settings",
-  welcome: "Let's find your recordings", welcomeFound: "Your NVIDIA recordings are saved here:",
-  welcomeNone: "We couldn't find your NVIDIA folder. Choose where your recordings are saved.",
+  welcome: "Let's find your recordings", welcomeFound: "Your recordings are saved here:",
+  welcomeNone: "We couldn't find an NVIDIA or SteelSeries Moments folder. Choose where your recordings are saved.",
   useFolder: "Use this folder", otherFolder: "Choose another folder", chooseFolder: "Choose folder",
   allGames: "All games", noGame: "Other", everything: "Videos and pictures", videos: "Videos", images: "Pictures", favorites: "Favorites",
   moreFilters: "More filters", clearFilters: "Clear filters", sortBy: "Sort", groupBy: "Group", showOnly: "Show", game: "Game",
@@ -50,7 +50,7 @@ const en = {
   eTooShort: "The clip is too short. Move the handles further apart.", eLimitSmall: "This video is too long for such a small file. Trim it or choose a bigger size.", eDiskFull: "There isn't enough free disk space.", eExport: "The clip couldn't be made. Your original is unchanged.",
   eBusy: "Another clip is still being made. Wait for it to finish.", eOffline: "Can't reach filebin.net. Check your internet connection and try again.", eRefused: "filebin.net refused this file.", eFull: "filebin.net is full right now. Try again later.", eUpload: "The upload didn't finish. Try again.",
   linksIntro: "Files you shared. They disappear by themselves on the date shown.", expires: "Until {date}", deleteUpload: "Delete upload", uploadDeleted: "The upload is deleted. The link no longer works.", noLinks: "Nothing is shared right now", linksActive: "Active", linksExpired: "Expired", linksHistory: "Everything you have ever shared, including links that still work.", linksNever: "You haven't shared anything yet", sharedOn: "shared {date}", linkExpired: "expired {date}", linkDeleted: "upload deleted",
-  search: "Search by name, game or date",
+  search: "Search by name, game, tag or date",
   clearSearch: "Clear search",
   sourceAll: "Everything",
   sourceRec: "Recordings",
@@ -138,13 +138,19 @@ const en = {
   statFootage: "Total footage", statSpace: "Space used", statAverage: "Average length", statDrive: "Drive {drive}", statMine: "Your recordings", statOther: "Other files", statFree: "Free",
   statGames: "Most recorded", statCount: "Videos", statMonths: "Recorded in the last 12 months", statRecords: "Records", nVideos: "{n} videos", otherGames: "{n} others",
   recLongest: "Longest video", recBiggest: "Biggest file", recOldest: "First recording", recDay: "Busiest day", recHour: "You record most at", uDay: "d", uHour: "h", uMin: "min", uSec: "s",
+  tags: "Tags", allTags: "All tags", tagName: "Tag name", tagNew: "New tag", tagEdit: "Change tag", tagDelete: "Delete tag", tagDeleteNote: "Removes the tag from every video. The videos stay.", tagTaken: "There is already a tag with this name.", tagFailed: "The tag couldn't be saved.",
+  highlight: "Use highlight, {a} to {b}", highlightKnown: "SteelSeries Moments noted that something happened here.", highlightLoud: "The game is loudest here. It is only a guess.",
+  draw: "Draw on video", drawDone: "Finish drawing", drawNote: "Add text, arrows, boxes or blur", drawnNote: "Drawings change the picture, so this takes longer than a quick cut.", drawnHdr: "Drawings change the picture, so this takes longer than a quick cut. HDR becomes normal colors.",
+  mText: "Text", mArrow: "Arrow", mBox: "Box", mBlur: "Blur", mAdd: "Adds it at the current moment", mIntro: "Pick what to add. It shows for 3 seconds from the current moment, and you can change that here.", mNewLine: "Press Enter for a new line", mFrom: "Show from here", mUntil: "Hide from here", mAlways: "Whole video",
+  chatLevel: "Voice chat: {n}%", trackChat: "Chat", tracksNote: "Game, voice chat and microphone are separate tracks. Small versions mix them together.", aMixAll: "Everything together",
+  useFolders: "Use these folders", folderAdd: "Add another folder", folderMoments: "Add SteelSeries Moments", folderRemove: "Remove", folderRemoveNote: "Only takes it out of the library. The files stay.",
 };
 export type Key = keyof typeof en;
 
 const bg: Record<Key, string> = {
   library: "Библиотека", review: "Пази или изтрий", space: "Освободи място", settings: "Настройки",
-  welcome: "Да намерим записите ти", welcomeFound: "Записите от NVIDIA се пазят тук:",
-  welcomeNone: "Не открихме папката на NVIDIA. Избери къде се пазят записите ти.",
+  welcome: "Да намерим записите ти", welcomeFound: "Записите ти се пазят тук:",
+  welcomeNone: "Не открихме папка на NVIDIA или SteelSeries Moments. Избери къде се пазят записите ти.",
   useFolder: "Използвай тази папка", otherFolder: "Избери друга папка", chooseFolder: "Избери папка",
   allGames: "Всички игри", noGame: "Други", everything: "Видеа и снимки", videos: "Видеа", images: "Снимки", favorites: "Любими",
   moreFilters: "Още филтри", clearFilters: "Изчисти филтрите", sortBy: "Подреждане", groupBy: "Групиране", showOnly: "Покажи", game: "Игра",
@@ -191,7 +197,7 @@ const bg: Record<Key, string> = {
   eTooShort: "Клипът е твърде кратък. Раздалечи дръжките.", eLimitSmall: "Видеото е твърде дълго за толкова малък файл. Изрежи го или избери по-голям размер.", eDiskFull: "Няма достатъчно място на диска.", eExport: "Клипът не можа да се направи. Оригиналът не е променен.",
   eBusy: "Друг клип още се прави. Изчакай да приключи.", eOffline: "Няма връзка с filebin.net. Провери интернета и опитай пак.", eRefused: "filebin.net отказа този файл.", eFull: "filebin.net е пълен в момента. Опитай по-късно.", eUpload: "Качването не завърши. Опитай пак.",
   linksIntro: "Файлове, които са споделени. Изчезват сами на посочената дата.", expires: "До {date}", deleteUpload: "Изтрий качения файл", uploadDeleted: "Каченият файл е изтрит. Линкът вече не работи.", noLinks: "В момента нищо не е споделено", linksActive: "Активни", linksExpired: "Изтекли", linksHistory: "Всичко, което някога е споделяно, включително линковете, които още работят.", linksNever: "Още нищо не е споделяно", sharedOn: "споделен на {date}", linkExpired: "изтекъл на {date}", linkDeleted: "каченият файл е изтрит",
-  search: "Търси по име, игра или дата",
+  search: "Търси по име, игра, етикет или дата",
   clearSearch: "Изчисти търсенето",
   sourceAll: "Всичко",
   sourceRec: "Записи",
@@ -279,6 +285,12 @@ const bg: Record<Key, string> = {
   statFootage: "Общо записано", statSpace: "Заето място", statAverage: "Средна дължина", statDrive: "Диск {drive}", statMine: "Твоите записи", statOther: "Други файлове", statFree: "Свободни",
   statGames: "Най-много записи", statCount: "Видеа", statMonths: "Записано през последните 12 месеца", statRecords: "Рекорди", nVideos: "Видеа: {n}", otherGames: "Още {n}",
   recLongest: "Най-дълго видео", recBiggest: "Най-голям файл", recOldest: "Първи запис", recDay: "Най-натоварен ден", recHour: "Записваш най-често в", uDay: "д", uHour: "ч", uMin: "мин", uSec: "сек",
+  tags: "Етикети", allTags: "Всички етикети", tagName: "Име на етикета", tagNew: "Нов етикет", tagEdit: "Промени етикета", tagDelete: "Изтрий етикета", tagDeleteNote: "Маха етикета от всички видеа. Самите видеа остават.", tagTaken: "Вече има етикет с това име.", tagFailed: "Етикетът не можа да се запази.",
+  highlight: "Вземи акцента, {a} до {b}", highlightKnown: "SteelSeries Moments е отбелязал, че тук се случва нещо.", highlightLoud: "Тук играта е най-силна. Това е само предположение.",
+  draw: "Рисувай върху видеото", drawDone: "Край на рисуването", drawNote: "Добави текст, стрелки, рамки или замъгляване", drawnNote: "Добавеното променя картината, затова отнема повече време от бързото рязане.", drawnHdr: "Добавеното променя картината, затова отнема повече време от бързото рязане. HDR става с обикновени цветове.",
+  mText: "Текст", mArrow: "Стрелка", mBox: "Рамка", mBlur: "Замъгляване", mAdd: "Добавя се в текущия момент", mIntro: "Избери какво да добавиш. Показва се 3 секунди от текущия момент и може да се промени тук.", mNewLine: "Натисни Enter за нов ред", mFrom: "Покажи оттук", mUntil: "Скрий оттук", mAlways: "Цялото видео",
+  chatLevel: "Гласов чат: {n}%", trackChat: "Чат", tracksNote: "Играта, гласовият чат и микрофонът са на отделни пътеки. В малките версии се смесват.", aMixAll: "Всичко заедно",
+  useFolders: "Използвай тези папки", folderAdd: "Добави още една папка", folderMoments: "Добави SteelSeries Moments", folderRemove: "Махни", folderRemoveNote: "Маха я само от библиотеката. Файловете остават.",
 };
 
 export function t(key: Key, vars: Record<string, string | number> = {}): string {
@@ -292,6 +304,8 @@ export function errorText(e: unknown): string {
   if (code === "name-taken") return t("nameTaken");
   return t("fileBusy");
 }
+
+export const tagError = (e: unknown) => t(String(e) === "tag-taken" ? "tagTaken" : "tagFailed");
 
 const exportErrors: Record<string, Key> = {
   "too-short": "eTooShort", "limit-too-small": "eLimitSmall", "too-big": "eLimitSmall", "disk-full": "eDiskFull", "gif-too-long": "eTooLong", "in-use": "fileBusy", busy: "eBusy", "bad-name": "badName", favorite: "favoriteLocked",

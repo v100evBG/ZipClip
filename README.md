@@ -1,6 +1,6 @@
 # ZipClip
 
-A small Windows app for looking after NVIDIA ShadowPlay (NVIDIA App) recordings and screenshots. It is made for people who just want to find a clip, tidy up and share.
+A small Windows app for looking after NVIDIA ShadowPlay (NVIDIA App) and SteelSeries Moments recordings and screenshots. It is made for people who just want to find a clip, tidy up and share.
 
 ## Install
 
@@ -13,10 +13,13 @@ ZipClip tells you when there is a new version, and **Update now** installs it.
 
 ## What it does
 
-- **Library:** move the mouse over a video to skim through it, click its name to rename it. It finds videos and screenshots in your ShadowPlay folder. Search by name, game or date, show only recordings or only your clips, and sort, filter and group by date, game, size, length, resolution or video format.
+- **Library:** move the mouse over a video to skim through it, click its name to rename it. It finds videos and screenshots in your ShadowPlay folder, and you can add your SteelSeries Moments folder or any other in Settings. Search by name, game, date or tag, show only recordings or only your clips, and sort, filter and group by date, game, size, length, resolution or video format.
 - **Watch:** skip back and forward, change the speed from 0.25× to 4×, step frame by frame, and go through your files without leaving full screen.
 - **Trim:** drag the handles on the timeline, with the loudness of the game and microphone shown below. The handles stay where you left them. A quick cut keeps the exact quality, an exact cut starts on the very frame you chose.
-- **Make it fit:** pick Discord's free limit or any size, and the result always stays under it. Separate sound levels for the game and the microphone, video format, resolution, frame rate and audio tracks are there if you need them.
+- **Highlights:** the loudest moment of the game is marked on the timeline as a suggestion. If nothing clearly stands out, nothing is marked. For SteelSeries Moments clips it can use the moment that Moments saved.
+- **Draw on a video:** add text, arrows, boxes and blur, and choose when each one appears. They are saved with the video in ZipClip and only drawn into the copies you make, so the original stays untouched.
+- **Tags:** put your own colored tags on videos and pictures, see them in the library and filter by them.
+- **Make it fit:** pick Discord's free limit or any size, and the result always stays under it. Separate sound levels for the game, the microphone and voice chat, video format, resolution, frame rate and audio tracks are there if you need them.
 - **Share:** drag any file into Discord or copy it and paste, with no smaller copy needed if it already fits. Or get a [filebin.net](https://filebin.net) link with one click. Anyone with the link can download or delete the file, and it expires after about a week.
 - **Save a frame** as a picture, and turn HDR screenshots into normal ones.
 - **Keep or delete:** go through a year, a month, a game or a size group one file at a time and swipe to decide. Nothing is deleted until the end.
@@ -93,10 +96,11 @@ For a fork, change `HOME` in `installer/src/release.rs`, `PUBLIC_KEY` in `instal
 | Folder | What is in it |
 | --- | --- |
 | `src/` | The screens (Svelte and TypeScript) |
-| `src-tauri/src/library.rs` | The file index, scanning, favorites, renaming |
+| `src-tauri/src/library.rs` | The file index, scanning, favorites, tags, renaming |
+| `src-tauri/src/moments.rs` | Reading SteelSeries Moments folders, names and details |
 | `src-tauri/src/media.rs` | Everything that runs FFmpeg |
 | `src-tauri/src/codecs.rs` | Checking which video formats Windows can play |
-| `src-tauri/src/export.rs` | Trimming, compressing and saving frames |
+| `src-tauri/src/export.rs` | Trimming, compressing, drawing and saving frames |
 | `src-tauri/src/share.rs` | Uploading to filebin.net |
 | `src-tauri/src/jxr.rs` | HDR screenshots, using Windows' own decoder |
 | `installer/` | ZipClip Setup, and the code that finds new versions |
@@ -107,4 +111,4 @@ For a fork, change `HOME` in `installer/src/release.rs`, `PUBLIC_KEY` in `instal
 
 Video work is done by [FFmpeg](https://ffmpeg.org). See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
-ZipClip is not affiliated with or endorsed by NVIDIA. NVIDIA and ShadowPlay are trademarks of NVIDIA Corporation.
+ZipClip is not affiliated with or endorsed by NVIDIA or SteelSeries. NVIDIA and ShadowPlay are trademarks of NVIDIA Corporation. SteelSeries and Moments belong to SteelSeries ApS.

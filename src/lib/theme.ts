@@ -15,6 +15,9 @@ export function contrast(a: Rgb, b: Rgb): number {
 
 const INK: Rgb = [22, 25, 29], WHITE: Rgb = [255, 255, 255], DARK_BG: Rgb = [23, 25, 28];
 
+/** Black or white, whichever is easier to read on this colour. */
+export const textOn = (hex: string) => css(contrast(parse(hex), WHITE) >= contrast(parse(hex), INK) ? WHITE : INK);
+
 /** Any accent colour must stay readable, so text and outline shades are derived from it. */
 export function applyTheme(accentHex: string, dark: boolean) {
   const accent = parse(accentHex), bg = dark ? DARK_BG : WHITE, away = dark ? WHITE : INK;

@@ -3,14 +3,16 @@ mod export;
 mod jxr;
 mod library;
 mod media;
+mod moments;
 mod share;
 #[path = "../../installer/src/release.rs"]
 mod updates;
 mod win;
 
 use export::{Job, Options, Summary};
-use library::{Flag, Item, Library, Link};
-use media::{Preview, Tools};
+use export::Mark;
+use library::{Flag, Item, Library, Link, Tag};
+use media::{Highlight, Preview, Tools};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -26,6 +28,8 @@ type Res<T> = Result<T, String>;
 struct Settings {
     /// Empty until the first-run screen is finished.
     folder: Option<String>,
+    /// Other folders with recordings, such as the one of SteelSeries Moments.
+    more_folders: Vec<String>,
     lang: String,
     theme: String,
     /// None follows Windows.
@@ -48,6 +52,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             folder: None,
+            more_folders: Vec::new(),
             lang: "en".into(),
             theme: "system".into(),
             accent: None,
@@ -71,12 +76,12 @@ struct App {
     default_made: PathBuf,
     /// Short-lived files, emptied at every start.
     work: PathBuf,
-    /// The microphone track being copied out for the preview.
+    /// The voice track being copied out for the preview.
     mic: Mutex<Option<Child>>,
     /// The sound being measured for the graph.
     listening: Mutex<Option<Child>>,
     /// Finished graphs by file and size.
-    graphs: Mutex<HashMap<(i64, i64), Vec<Vec<u8>>>>,
+    graphs: Mutex<HashMap<(i64, i64), Sound>>,
     /// Files of the last deletion, for Undo.
     deleted: Mutex<Vec<PathBuf>>,
     job: Mutex<Option<Arc<Job>>>,
@@ -89,6 +94,14 @@ impl App {
         self.settings.lock().unwrap().folder.clone().ok_or_else(|| "no-folder".into())
     }
 
+    /// Every folder with recordings, then the one for new clips.
+    fn roots(&self) -> Res<Vec<String>> {
+        let mut roots = vec![self.folder()?];
+        roots.extend(self.settings.lock().unwrap().more_folders.iter().cloned());
+        roots.push(self.made().to_string_lossy().into());
+        Ok(roots)
+    }
+
     /// The folder for new clips, with one folder per game inside.
     fn made(&self) -> PathBuf {
         self.settings.lock().unwrap().clips_folder.as_ref().map(PathBuf::from).unwrap_or_else(|| self.default_made.clone())
@@ -96,7 +109,7 @@ impl App {
 
     /// Only files in the library's folders may be shown, copied or dragged.
     fn known(&self, path: &Path) -> bool {
-        self.folder().is_ok_and(|f| path.starts_with(f)) || path.starts_with(self.made()) || path.starts_with(self.passing())
+        self.roots().is_ok_and(|r| r.iter().any(|f| path.starts_with(f))) || path.starts_with(self.passing())
     }
 
     /// Files made only to be pasted somewhere. Emptied at every start together with the rest of `work`.
@@ -142,6 +155,8 @@ impl App {
 struct Startup {
     settings: Settings,
     suggested_folder: Option<String>,
+    /// Where SteelSeries Moments keeps its clips, if it is on this PC.
+    moments_folder: Option<String>,
     accent: Option<String>,
     region: String,
     default_clips: String,
@@ -154,6 +169,7 @@ fn startup(app: AppHandle, state: State<App>) -> Startup {
     Startup {
         settings: state.settings.lock().unwrap().clone(),
         suggested_folder: win::shadowplay_folder(app.path().video_dir().ok()).map(|p| p.to_string_lossy().into()),
+        moments_folder: moments::folder(app.path().video_dir().ok()).map(|p| p.to_string_lossy().into()),
         accent: win::accent(),
         region: win::region(),
         default_clips: state.default_made.to_string_lossy().into(),
@@ -169,7 +185,7 @@ fn windows_accent() -> Option<String> {
 
 #[tauri::command(async)]
 fn save_settings(app: AppHandle, state: State<App>, settings: Settings) -> Res<()> {
-    for f in [&settings.folder, &settings.clips_folder].into_iter().flatten() {
+    for f in [&settings.folder, &settings.clips_folder].into_iter().flatten().chain(&settings.more_folders) {
         allow_folder(&app, f)?;
     }
     let json = serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?;
@@ -186,17 +202,25 @@ fn allow_folder(app: &AppHandle, folder: &str) -> Res<()> {
 
 #[tauri::command(async)]
 fn list_items(state: State<App>) -> Res<Vec<Item>> {
-    state.library.list(&state.folder()?, &state.made().to_string_lossy())
+    let roots = state.roots()?;
+    state.library.list(&roots.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
 #[tauri::command(async)]
 fn rescan(app: AppHandle, state: State<App>) -> Res<bool> {
-    let folder = state.folder()?;
-    let changed = state.library.rescan(&app, &folder)?;
-    // Skip the second scan when ZipClip's folder is already inside the chosen one.
-    let made = state.made();
-    if made.is_dir() && !made.starts_with(&folder) {
-        return Ok(state.library.rescan(&app, &made.to_string_lossy())? || changed);
+    let roots = state.roots()?;
+    let mut changed = false;
+    for (i, root) in roots.iter().enumerate() {
+        let path = Path::new(root);
+        // Only the first folder has to be there. Others may be on a drive that isn't connected.
+        if i == 0 && !path.is_dir() {
+            return Err("folder-missing".into());
+        }
+        // One inside another is already covered by it. Of two that are the same, the first counts.
+        let covered = roots.iter().map(Path::new).enumerate().any(|(j, r)| j != i && path.starts_with(r) && r.is_dir() && (!r.starts_with(path) || j < i));
+        if !covered && path.is_dir() {
+            changed |= state.library.rescan(&app, root)?;
+        }
     }
     Ok(changed)
 }
@@ -245,7 +269,7 @@ struct Disk {
 #[tauri::command(async)]
 fn disk_space(state: State<App>) -> Res<Vec<Disk>> {
     let mut disks: Vec<Disk> = Vec::new();
-    for folder in [PathBuf::from(state.folder()?), state.made()] {
+    for folder in state.roots()?.into_iter().map(PathBuf::from) {
         let drive = folder.components().next().map(|c| c.as_os_str().to_string_lossy().to_string()).unwrap_or_default();
         // The clips folder may not exist yet, its drive does.
         let space = win::disk_space(&folder).or_else(|| win::disk_space(Path::new(&format!("{drive}\\"))));
@@ -256,16 +280,22 @@ fn disk_space(state: State<App>) -> Res<Vec<Disk>> {
     Ok(disks)
 }
 
-/// Loudness over time for the first two sound tracks, 600 values each.
+#[derive(Serialize, Clone)]
+struct Sound {
+    graphs: Vec<Vec<u8>>,
+    highlight: Option<Highlight>,
+}
+
+/// Loudness over time for the first three sound tracks, 600 values each, and the part worth looking at.
 #[tauri::command(async)]
-fn loudness(state: State<App>, id: i64) -> Res<Vec<Vec<u8>>> {
+fn loudness(state: State<App>, id: i64) -> Res<Sound> {
     let item = state.library.get(id)?;
     let key = (item.id, item.size);
     if let Some(ready) = state.graphs.lock().unwrap().get(&key) {
         return Ok(ready.clone());
     }
     let mut graphs = Vec::new();
-    for track in 0..item.audio_tracks.min(2) {
+    for track in 0..item.audio_tracks.min(3) {
         let mut child = media::sound_samples(&state.library.tools, Path::new(&item.path), track)?;
         let (out, number) = (child.stdout.take().ok_or("no output")?, child.id());
         if let Some(mut old) = state.listening.lock().unwrap().replace(child) {
@@ -279,8 +309,10 @@ fn loudness(state: State<App>, id: i64) -> Res<Vec<Vec<u8>>> {
             return Err("unreadable".into());
         }
     }
-    state.graphs.lock().unwrap().insert(key, graphs.clone());
-    Ok(graphs)
+    let highlight = media::known_highlight(&state.library.times(id), item.duration).or_else(|| media::loud_highlight(graphs.first()?, item.duration));
+    let sound = Sound { graphs, highlight };
+    state.graphs.lock().unwrap().insert(key, sound.clone());
+    Ok(sound)
 }
 
 #[tauri::command(async)]
@@ -288,14 +320,39 @@ fn set_trim(state: State<App>, id: i64, start: f64, end: f64) -> Res<()> {
     state.library.set_trim(id, start.max(0.0), end.max(0.0))
 }
 
-/// The microphone track as its own file, so it can be heard and changed apart from the game.
 #[tauri::command(async)]
-fn microphone(state: State<App>, id: i64) -> Res<String> {
+fn set_marks(state: State<App>, id: i64, marks: String) -> Res<()> {
+    state.library.set_marks(id, &marks)
+}
+
+#[tauri::command(async)]
+fn list_tags(state: State<App>) -> Res<Vec<Tag>> {
+    state.library.tags()
+}
+
+#[tauri::command(async)]
+fn save_tag(state: State<App>, id: Option<i64>, name: String, color: String) -> Res<i64> {
+    state.library.save_tag(id, &name, &color)
+}
+
+#[tauri::command(async)]
+fn delete_tag(state: State<App>, id: i64) -> Res<()> {
+    state.library.delete_tag(id)
+}
+
+#[tauri::command(async)]
+fn set_tag(state: State<App>, ids: Vec<i64>, tag: i64, on: bool) -> Res<()> {
+    state.library.set_tag(&ids, tag, on)
+}
+
+/// A sound track as its own file, so it can be heard and changed apart from the game.
+#[tauri::command(async)]
+fn voice(state: State<App>, id: i64, track: i64) -> Res<String> {
     let item = state.library.get(id)?;
-    let out = state.work.join(format!("mic-{}-{}.m4a", item.id, item.size));
+    let out = state.work.join(format!("voice-{}-{}-{track}.m4a", item.id, item.size));
     if !out.exists() {
         let temp = export::temp_file(&state.work, "m4a")?;
-        let child = media::microphone(&state.library.tools, Path::new(&item.path), &temp)?;
+        let child = media::voice(&state.library.tools, Path::new(&item.path), track, &temp)?;
         let number = child.id();
         if let Some(mut old) = state.mic.lock().unwrap().replace(child) {
             let _ = old.kill();
@@ -509,6 +566,9 @@ fn export_clip(app: AppHandle, window: WebviewWindow, state: State<App>, id: i64
         if !original_kept && win::rename_no_replace(&path, &original_name).is_ok() {
             path = original_name;
         }
+        if !original_kept {
+            let _ = state.library.inherit(id, &path);
+        }
     }
     if !replace {
         *state.last_made.lock().unwrap() = Some((id, format!("{options:?}"), path.clone()));
@@ -625,7 +685,7 @@ fn cancel_job(state: State<App>) {
 
 /// Saves the frame at `at` as a PNG, or an HDR screenshot as a normal JPEG.
 #[tauri::command(async)]
-fn save_picture(state: State<App>, id: i64, at: f64, name: String, clipboard: bool) -> Res<Done> {
+fn save_picture(state: State<App>, id: i64, at: f64, name: String, clipboard: bool, marks: Vec<Mark>) -> Res<Done> {
     let item = state.library.get(id)?;
     let name = name.trim().trim_end_matches('.');
     if !library::valid_name(name) {
@@ -637,7 +697,7 @@ fn save_picture(state: State<App>, id: i64, at: f64, name: String, clipboard: bo
     if item.kind == "image" {
         media::image_to_jpeg(&state.library.tools, Path::new(&item.path), 16_384, &temp)?;
     } else {
-        export::save_frame(&state.library.tools, &item, at, &temp)?;
+        export::save_frame(&state.library.tools, &item, at, &marks, &temp)?;
     }
     let path = export::finish(&temp, &folder, name, ext)?;
     if clipboard {
@@ -764,7 +824,7 @@ pub fn run() {
                     Err(_) => Settings::default(),
                 };
             app.asset_protocol_scope().allow_directory(&cache, false)?;
-            for f in [&settings.folder, &settings.clips_folder].into_iter().flatten() {
+            for f in [&settings.folder, &settings.clips_folder].into_iter().flatten().chain(&settings.more_folders) {
                 allow_folder(app.handle(), f)?;
             }
             let tools = Tools::new(app.path().resource_dir()?.join("ffmpeg"));
@@ -789,7 +849,7 @@ pub fn run() {
             startup, windows_accent, save_settings, list_items, rescan, set_favorite, set_review, rename_item,
             recycle_items, show_in_folder, open_recycle_bin, viewable_image, preview_start, preview_read, preview_stop,
             strip_frame, plan_export, export_clip, clip_to_clipboard, share_item, cancel_job, save_picture, list_links, delete_link, show_made, copy_text, copy_file, undo_recycle,
-            disk_space, loudness, set_trim, export_other, plan_shrink, shrink_item, microphone, check_updates, set_update_key, install_update, installed_codecs, open_codec_page
+            disk_space, loudness, set_trim, export_other, plan_shrink, shrink_item, voice, set_marks, list_tags, save_tag, delete_tag, set_tag, check_updates, set_update_key, install_update, installed_codecs, open_codec_page
         ])
         .build(tauri::generate_context!())
         .expect("the app could not start")

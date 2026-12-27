@@ -26,6 +26,8 @@ pub struct Options {
     pub volume: f64,
     /// Level of the microphone when it has its own track.
     pub mic: f64,
+    /// Level of the voice chat when it has its own track.
+    pub chat: f64,
     /// auto, mix, separate, game, mic or none
     pub audio: String,
     /// auto, h264, hevc or av1
@@ -35,6 +37,22 @@ pub struct Options {
     pub fps: i64,
     /// high, normal or low
     pub quality: String,
+    /// Drawn on the video, in this order.
+    pub marks: Vec<Mark>,
+}
+
+/// Something on top of the picture for a while. Places are parts of the picture's width and height, from 0 to 1.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct Mark {
+    pub start: f64,
+    pub end: f64,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    /// A PNG in base64, drawn by the page exactly as it looks there. Without one, the place is blurred.
+    #[serde(default)]
+    pub picture: Option<String>,
 }
 
 impl Default for Options {
@@ -46,11 +64,13 @@ impl Default for Options {
             exact: false,
             volume: 1.0,
             mic: 1.0,
+            chat: 1.0,
             audio: "auto".into(),
             codec: "auto".into(),
             height: 0,
             fps: 0,
             quality: "high".into(),
+            marks: Vec::new(),
         }
     }
 }
@@ -105,8 +125,11 @@ pub struct Plan {
     video: Video,
     audio: Audio,
     audio_kbps: f64,
-    /// Level of the first track, and of the ones after it.
-    levels: [f64; 2],
+    aspect: f64,
+    /// Level of each track.
+    levels: Vec<f64>,
+    /// With times counted from the start of the clip.
+    marks: Vec<Mark>,
     limit: Option<u64>,
     pub summary: Summary,
 }
@@ -122,6 +145,17 @@ fn needed(codec: Codec, width: f64, height: f64, fps: f64) -> f64 {
     per_pixel * width * height * 30.0 * (fps / 30.0).powf(0.6)
 }
 
+/// What each sound track is. Files that don't say have the game first and then the microphone, as ShadowPlay makes them.
+fn tracks(item: &Item) -> Vec<&str> {
+    let named: Vec<&str> = item.tracks.split(',').filter(|t| !t.is_empty()).collect();
+    if named.len() as i64 == item.audio_tracks { named } else { (0..item.audio_tracks).map(|i| if i == 0 { "game" } else { "mic" }).collect() }
+}
+
+/// The ones that show up between `start` and `end`, moved so that the clip starts at 0.
+fn marks_within(marks: &[Mark], start: f64, end: f64) -> Vec<Mark> {
+    marks.iter().filter(|m| m.end > start && m.start < end && m.end > m.start).map(|m| Mark { start: m.start - start, end: m.end - start, ..m.clone() }).collect()
+}
+
 pub fn plan(item: &Item, o: &Options) -> Result<Plan, String> {
     let end = if o.end > 0.0 { o.end.min(item.duration) } else { item.duration };
     let start = o.start.clamp(0.0, end);
@@ -129,9 +163,15 @@ pub fn plan(item: &Item, o: &Options) -> Result<Plan, String> {
     if length < 0.1 {
         return Err("too-short".into());
     }
-    let levels = [o.volume.clamp(0.0, 5.0), if item.audio_tracks > 1 { o.mic.clamp(0.0, 5.0) } else { 1.0 }];
+    let kinds = tracks(item);
+    // A single track has everything in it, whatever it is called.
+    let level = |kind: &&str| match *kind { "mic" if kinds.len() > 1 => o.mic, "chat" if kinds.len() > 1 => o.chat, _ => o.volume }.clamp(0.0, 5.0);
+    let levels: Vec<f64> = kinds.iter().map(level).collect();
+    let place = |kind: &str, usual: i64| kinds.iter().position(|k| *k == kind).map_or(usual, |i| i as i64);
+    let marks = marks_within(&o.marks, start, end);
     let louder = levels.iter().any(|l| (l - 1.0).abs() > 0.005);
     let whole = start < 0.05 && item.duration - end < 0.05;
+    let aspect = item.width as f64 / item.height.max(1) as f64;
     let source_bits = item.size as f64 * 8.0 / item.duration;
     let source_codec = match item.codec.as_str() {
         "h264" => Some(Codec::H264),
@@ -149,8 +189,8 @@ pub fn plan(item: &Item, o: &Options) -> Result<Plan, String> {
 
     let audio = match (o.audio.as_str(), item.audio_tracks) {
         (_, 0) | ("none", _) => Audio::None,
-        ("game", n) if n > 1 => Audio::Track(0),
-        ("mic", n) if n > 1 => Audio::Track(1),
+        ("game", n) if n > 1 => Audio::Track(place("game", 0)),
+        ("mic", n) if n > 1 => Audio::Track(place("mic", 1)),
         ("mix", n) if n > 1 => Audio::Mix,
         // Most players only play the first track, so small files for sharing get everything in one.
         ("auto", n) if n > 1 && limit.is_some() => Audio::Mix,
@@ -161,7 +201,8 @@ pub fn plan(item: &Item, o: &Options) -> Result<Plan, String> {
     let custom_video = chosen.is_some_and(|c| Some(c) != source_codec)
         || (o.height > 0 && o.height < item.height)
         || (o.fps > 0 && o.fps < source_fps)
-        || o.quality != "high";
+        || o.quality != "high"
+        || !marks.is_empty();
     let cut_bytes = source_bits * length / 8.0;
 
     // Already small enough and plays everywhere: cut it without touching the picture.
@@ -176,7 +217,9 @@ pub fn plan(item: &Item, o: &Options) -> Result<Plan, String> {
             video: Video::Copy,
             audio,
             audio_kbps: 192.0,
+            aspect,
             levels,
+            marks,
             limit,
             summary: Summary {
                 quality: "lossless",
@@ -188,7 +231,6 @@ pub fn plan(item: &Item, o: &Options) -> Result<Plan, String> {
         });
     }
 
-    let aspect = item.width as f64 / item.height.max(1) as f64;
     let top_height = if o.height > 0 { o.height.min(item.height) } else { item.height };
     let top_fps = if o.fps > 0 { o.fps.min(source_fps) } else { source_fps };
 
@@ -211,13 +253,17 @@ pub fn plan(item: &Item, o: &Options) -> Result<Plan, String> {
         }[step];
         let guess = needed(codec, height as f64 * aspect, height as f64, top_fps as f64) * [3.0, 1.5, 0.8][step];
         let shrink = (height * height) as f64 / (item.height * item.height).max(1) as f64;
+        // Drawings have normal colours, so the video gets them too.
+        let keep_hdr = item.hdr && codec != Codec::H264 && marks.is_empty();
         return Ok(Plan {
             start,
             length,
-            video: Video::Encode { codec, height, fps: top_fps, rate: Rate::Quality(cq), keep_hdr: item.hdr && codec != Codec::H264 },
+            video: Video::Encode { codec, height, fps: top_fps, rate: Rate::Quality(cq), keep_hdr },
             audio,
             audio_kbps: 192.0,
+            aspect,
             levels,
+            marks,
             limit: None,
             summary: Summary {
                 quality: if step == 2 { "soft" } else { "good" },
@@ -266,7 +312,9 @@ pub fn plan(item: &Item, o: &Options) -> Result<Plan, String> {
         video: Video::Encode { codec, height, fps, rate: Rate::Bits(bits), keep_hdr: false },
         audio: if audio == Audio::Copy { Audio::Separate } else { audio },
         audio_kbps,
+        aspect,
         levels,
+        marks,
         limit,
         summary: Summary { quality, height, fps, bytes: limit_bytes.min(((bits + audio_kbps * 1000.0) * length / 8.0) as u64), untouched: false },
     })
@@ -337,23 +385,89 @@ enum Route {
     Cpu,
 }
 
-fn command(tools: &Tools, source: &Path, p: &Plan, tracks: i64, hdr: bool, route: Route, scale: f64, out: &Path) -> Command {
+/// Files FFmpeg needs only while it works.
+struct Sheets(Vec<Option<PathBuf>>);
+
+impl Sheets {
+    /// Writes the picture of each drawing beside `out`.
+    fn new(marks: &[Mark], out: &Path) -> Result<Self, String> {
+        use base64::Engine;
+        let mut sheets = Self(Vec::new());
+        for (i, m) in marks.iter().enumerate() {
+            let Some(picture) = &m.picture else {
+                sheets.0.push(None);
+                continue;
+            };
+            let data = base64::engine::general_purpose::STANDARD.decode(picture).map_err(|e| e.to_string())?;
+            let file = out.with_extension(format!("{i}.png"));
+            sheets.0.push(Some(file.clone()));
+            std::fs::write(file, data).map_err(|e| e.to_string())?;
+        }
+        Ok(sheets)
+    }
+
+    fn add_inputs(&self, c: &mut Command) {
+        for file in self.0.iter().flatten() {
+            c.arg("-i").arg(file);
+        }
+    }
+}
+
+impl Drop for Sheets {
+    fn drop(&mut self) {
+        for file in self.0.iter().flatten() {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+
+/// How strongly places are blurred, as a part of the picture's height. The page uses the same number.
+const BLUR: f64 = 0.025;
+
+/// Continues a filter with the drawings, ending in [drawn]. Blurs come first, so they never cover text.
+fn draw(from: &str, marks: &[Mark], sheets: &Sheets, w: i64, h: i64) -> String {
+    let mut graph = from.to_string();
+    let mut last = "base".to_string();
+    graph += "[base]";
+    // Colours are stored for every second pixel, so places start and end on even ones.
+    let even = |part: f64, of: i64| ((part * of as f64 / 2.0).round() as i64 * 2).clamp(0, of);
+    let mut input = 0;
+    let numbered: Vec<(usize, i64)> = sheets.0.iter().enumerate().map(|(i, s)| (i, if s.is_some() { input += 1; input } else { 0 })).collect();
+    for blurs in [true, false] {
+        for &(i, input) in numbered.iter().filter(|(_, input)| (*input == 0) == blurs) {
+            let m = &marks[i];
+            let (x, y) = (even(m.x, w).min(w - 2), even(m.y, h).min(h - 2));
+            let (mw, mh) = ((even(m.x + m.w, w) - x).max(2), (even(m.y + m.h, h) - y).max(2));
+            let shown = format!("overlay={x}:{y}:enable='between(t,{:.3},{:.3})'[d{i}]", m.start, m.end);
+            graph += &if blurs {
+                format!(";[{last}]split[a{i}][b{i}];[b{i}]crop={mw}:{mh}:{x}:{y},gblur=sigma={:.1}:steps=2[c{i}];[a{i}][c{i}]{shown}", h as f64 * BLUR)
+            } else {
+                format!(";[{input}:v]scale={mw}:{mh}:out_color_matrix=bt709:out_range=tv,format=yuva420p[c{i}];[{last}][c{i}]{shown}")
+            };
+            last = format!("d{i}");
+        }
+    }
+    graph + &format!(";[{last}]null[drawn]")
+}
+
+fn command(tools: &Tools, source: &Path, p: &Plan, sheets: &Sheets, tracks: i64, hdr: bool, route: Route, scale: f64, out: &Path) -> Command {
     let mut c = tools.ffmpeg();
     let encoding = p.video != Video::Copy;
     if encoding && route == Route::Gpu {
         c.args(["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"]);
     }
     c.args(["-ss", &format!("{:.4}", p.start), "-t", &format!("{:.4}", p.length), "-i"]).arg(source);
+    sheets.add_inputs(&mut c);
 
     // Sound
-    let level = |track: usize| p.levels[track.min(1)];
+    let level = |track: usize| p.levels[track];
     let limiter = "alimiter=limit=0.97:level=false";
     if p.audio == Audio::Mix {
         let each: String = (0..tracks).map(|i| format!("[0:a:{i}]volume={:.3}[t{i}];", level(i as usize))).collect();
         let inputs: String = (0..tracks).map(|i| format!("[t{i}]")).collect();
         c.args(["-filter_complex", &format!("{each}{inputs}amix=inputs={tracks}:normalize=0:duration=longest,{limiter}[a]")]);
     }
-    c.args(["-map", "0:v:0"]);
+    c.args(["-map", if p.marks.is_empty() { "0:v:0" } else { "[drawn]" }]);
     match p.audio {
         Audio::None => {
             c.arg("-an");
@@ -384,6 +498,8 @@ fn command(tools: &Tools, source: &Path, p: &Plan, tracks: i64, hdr: bool, route
             c.args(["-c:v", "copy"]);
         }
         Video::Encode { codec, height, fps, rate, keep_hdr } => {
+            // Drawings need to know the exact size.
+            let width = if p.marks.is_empty() { -2 } else { (*height as f64 * p.aspect / 2.0).round() as i64 * 2 };
             let mut f = vec![];
             if matches!(rate, Rate::Bits(_)) || *fps < 240 {
                 f.push(format!("fps={fps}"));
@@ -391,12 +507,14 @@ fn command(tools: &Tools, source: &Path, p: &Plan, tracks: i64, hdr: bool, route
             let tone = hdr && !keep_hdr;
             let deep = *keep_hdr || tone;
             if route == Route::Gpu {
-                f.push(format!("scale_cuda=-2:{height}:format={}", if deep { "p010le" } else { "yuv420p" }));
+                f.push(format!("scale_cuda={width}:{height}:format={}", if deep { "p010le" } else { "yuv420p" }));
                 if tone {
                     f.push("hwdownload,format=p010le".into());
+                } else if !p.marks.is_empty() {
+                    f.push("hwdownload,format=yuv420p".into());
                 }
             } else {
-                f.push(format!("scale=-2:{height}:flags=bicubic"));
+                f.push(format!("scale={width}:{height}:flags=bicubic"));
                 if !tone {
                     f.push(format!("format={}", if deep { "yuv420p10le" } else { "yuv420p" }));
                 }
@@ -404,7 +522,11 @@ fn command(tools: &Tools, source: &Path, p: &Plan, tracks: i64, hdr: bool, route
             if tone {
                 f.push(TONEMAP.into());
             }
-            c.args(["-vf", &f.join(",")]);
+            if p.marks.is_empty() {
+                c.args(["-vf", &f.join(",")]);
+            } else {
+                c.args(["-filter_complex", &draw(&format!("[0:v:0]{}", f.join(",")), &p.marks, sheets, width, *height)]);
+            }
             encoder(&mut c, *codec, route != Route::Cpu, *rate, *keep_hdr, scale);
         }
     }
@@ -475,10 +597,11 @@ fn make(tools: &Tools, item: &Item, p: &Plan, job: &Job, out: &Path, progress: &
     };
     let mut last = String::new();
     let mut p = p.clone();
+    let sheets = Sheets::new(&p.marks, out)?;
     for &route in routes {
         let mut scale = 1.0;
         for attempt in 0..5 {
-            let mut cmd = command(tools, source, &p, item.audio_tracks, item.hdr, route, scale, out);
+            let mut cmd = command(tools, source, &p, &sheets, item.audio_tracks, item.hdr, route, scale, out);
             let made = job.run(&mut cmd, p.length, progress).and_then(|_| check(tools, out, &p));
             if let Err(e) = made {
                 let _ = std::fs::remove_file(out);
@@ -530,14 +653,18 @@ pub fn make_other(tools: &Tools, item: &Item, o: &Options, format: &str, width: 
     let p = plan(item, &Options { target_mb: None, audio: if o.audio == "none" { "auto".into() } else { o.audio.clone() }, ..o.clone() })?;
     let mut c = tools.ffmpeg();
     c.args(["-ss", &format!("{:.4}", p.start), "-t", &format!("{:.4}", p.length), "-i"]).arg(&item.path);
+    let sheets = Sheets::new(if format == "gif" { &p.marks } else { &[] }, out)?;
+    sheets.add_inputs(&mut c);
     if format == "gif" {
         if p.length > GIF_SECONDS + 0.05 {
             return Err("gif-too-long".into());
         }
-        let width = width.clamp(160, 960);
+        let width = width.clamp(160, 960).min(item.width) / 2 * 2;
+        let height = (width as f64 / p.aspect / 2.0).round() as i64 * 2;
         let tone = if item.hdr { format!(",{TONEMAP}") } else { String::new() };
         // A GIF only has 256 colours, so they are picked from this very clip.
-        c.args(["-filter_complex", &format!("[0:v:0]fps=15,scale='min({width},iw)':-2:flags=lanczos{tone},split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4")]);
+        let picture = draw(&format!("[0:v:0]fps=15,scale={width}:{height}:flags=lanczos{tone}"), &p.marks, &sheets, width, height);
+        c.args(["-filter_complex", &format!("{picture};[drawn]split[left][right];[left]palettegen=stats_mode=diff[colors];[right][colors]paletteuse=dither=bayer:bayer_scale=4")]);
         c.args(["-loop", "0", "-f", "gif"]);
     } else {
         let tracks: Vec<i64> = match p.audio {
@@ -545,7 +672,7 @@ pub fn make_other(tools: &Tools, item: &Item, o: &Options, format: &str, width: 
             Audio::Track(i) => vec![i],
             _ => (0..item.audio_tracks).collect(),
         };
-        let each: String = tracks.iter().map(|&i| format!("[0:a:{i}]volume={:.3}[t{i}];", p.levels[i.min(1) as usize])).collect();
+        let each: String = tracks.iter().map(|&i| format!("[0:a:{i}]volume={:.3}[t{i}];", p.levels[i as usize])).collect();
         let inputs: String = tracks.iter().map(|i| format!("[t{i}]")).collect();
         c.args(["-filter_complex", &format!("{each}{inputs}amix=inputs={}:normalize=0:duration=longest,alimiter=limit=0.97:level=false[a]", tracks.len())]);
         c.args(["-map", "[a]", "-ac", "2"]);
@@ -586,16 +713,18 @@ pub fn temp_file(folder: &Path, ext: &str) -> Result<PathBuf, String> {
     Ok(folder.join(format!("{TEMP_PREFIX}{stamp}.{ext}")))
 }
 
-/// Saves one frame at full size, in normal colours.
-pub fn save_frame(tools: &Tools, item: &Item, at: f64, out: &Path) -> Result<(), String> {
+/// Saves one frame at full size, in normal colours, with the drawings that are on it at that moment.
+pub fn save_frame(tools: &Tools, item: &Item, at: f64, marks: &[Mark], out: &Path) -> Result<(), String> {
     // FFmpeg takes the first frame that starts after the given time, but the player shows the one that started before it.
+    let marks: Vec<Mark> = marks.iter().filter(|m| m.start <= at && m.end >= at).map(|m| Mark { start: 0.0, end: 1.0, ..m.clone() }).collect();
+    let sheets = Sheets::new(&marks, out)?;
     let shown = at - 0.9 / if item.fps > 0.0 { item.fps } else { 60.0 };
     let at = shown.clamp(0.0, (item.duration - 0.05).max(0.0));
     let mut cmd = tools.ffmpeg();
-    cmd.args(["-ss", &format!("{at:.4}"), "-i"]).arg(&item.path).args(["-map", "0:v:0", "-frames:v", "1"]);
-    if item.hdr {
-        cmd.args(["-vf", TONEMAP]);
-    }
+    cmd.args(["-ss", &format!("{at:.4}"), "-i"]).arg(&item.path);
+    sheets.add_inputs(&mut cmd);
+    let tone = if item.hdr { TONEMAP } else { "null" };
+    cmd.args(["-filter_complex", &draw(&format!("[0:v:0]{tone}"), &marks, &sheets, item.width, item.height), "-map", "[drawn]", "-frames:v", "1"]);
     media::run(cmd.args(["-update", "1", "-y"]).arg(out), out)
 }
 
@@ -650,10 +779,34 @@ mod tests {
         item.audio_tracks = 2;
         let p = plan(&item, &quieter).unwrap();
         assert!(p.audio == Audio::Separate && p.levels == [1.0, 0.5] && p.video == Video::Copy);
-        let cmd = |p: &Plan| format!("{:?}", command(&Tools::new(PathBuf::new()), Path::new("x"), p, 2, false, Route::Cpu, 1.0, Path::new("y")));
+        let cmd = |p: &Plan| format!("{:?}", command(&Tools::new(PathBuf::new()), Path::new("x"), p, &Sheets(vec![]), 2, false, Route::Cpu, 1.0, Path::new("y")));
         assert!(cmd(&p).contains("volume=0.500"));
         let mixed = plan(&item, &Options { volume: 2.0, mic: 0.5, ..limit(20.0) }).unwrap();
         assert!(cmd(&mixed).contains("[0:a:0]volume=2.000[t0];[0:a:1]volume=0.500[t1];"));
+    }
+
+    #[test]
+    fn every_named_track_has_its_own_level() {
+        let mut item = clip("h264", 1920, 1080, 60.0, 30.0, 20.0);
+        item.audio_tracks = 3;
+        item.tracks = "game,chat,mic".into();
+        let p = plan(&item, &Options { chat: 0.2, mic: 2.0, ..Default::default() }).unwrap();
+        assert!(p.levels == [1.0, 0.2, 2.0] && p.video == Video::Copy && p.audio == Audio::Separate);
+        assert!(plan(&item, &Options { audio: "mic".into(), ..Default::default() }).unwrap().audio == Audio::Track(2));
+    }
+
+    #[test]
+    fn drawings_need_a_new_picture_only_while_they_show() {
+        let item = clip("hevc", 1920, 1080, 60.0, 30.0, 20.0);
+        let blur = Mark { start: 5.0, end: 8.0, x: 0.1, y: 0.1, w: 0.2, h: 0.2, picture: None };
+        let text = Mark { start: 6.0, picture: Some("AAAA".into()), ..blur.clone() };
+        let o = |start, end| Options { start, end, marks: vec![text.clone(), blur.clone()], ..Default::default() };
+        assert!(plan(&item, &o(10.0, 20.0)).unwrap().video == Video::Copy, "they are outside the clip");
+        let p = plan(&item, &o(4.0, 20.0)).unwrap();
+        assert!(p.video != Video::Copy && p.marks[1].start == 1.0 && !p.summary.untouched);
+        let graph = draw("[0:v:0]null", &p.marks, &Sheets(vec![Some("a.png".into()), None]), 1920, 1080);
+        assert!(graph.contains("crop=384:216:192:108") && graph.contains("between(t,1.000,4.000)"), "{graph}");
+        assert!(graph.find("gblur").unwrap() < graph.find("[1:v]").unwrap(), "text goes on top of blurs");
     }
 
     #[test]

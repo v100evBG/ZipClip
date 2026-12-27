@@ -50,7 +50,7 @@ export async function begin(clipboard = false) {
     const { name } = job, id = item.id;
     const result = await (
       kind === "link" ? invoke<Done>("share_item", { id, options })
-      : format === "picture" ? invoke<Done>("save_picture", { id, at: at ?? 0, name, clipboard })
+      : format === "picture" ? invoke<Done>("save_picture", { id, at: at ?? 0, name, clipboard, marks: options.marks ?? [] })
       : format ? invoke<Done>("export_other", { id, options, name, format, width: width ?? 480, clipboard })
       : clipboard ? invoke<Done>("clip_to_clipboard", { id, options, name })
       : invoke<Done>("export_clip", { id, options, name, replace: kind === "replace" }));

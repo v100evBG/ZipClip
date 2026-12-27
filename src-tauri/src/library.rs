@@ -1,9 +1,10 @@
 //! The local index of recordings: finding files, remembering favourites, reading details in the background.
 
 use crate::media::{self, Tools};
+use crate::moments;
 use crate::win;
 use chrono::{Local, NaiveDateTime, TimeZone};
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -47,7 +48,30 @@ pub struct Item {
     pub trim_start: f64,
     #[cfg_attr(test, serde(default))]
     pub trim_end: f64,
+    /// The name someone gave it in SteelSeries Moments.
+    #[cfg_attr(test, serde(default))]
+    pub title: String,
+    /// Why Moments recorded it, such as "Headshot kill".
+    #[cfg_attr(test, serde(default))]
+    pub event: String,
+    /// What each sound track is, "game,chat,mic", or empty when the file doesn't say.
+    #[cfg_attr(test, serde(default))]
+    pub tracks: String,
+    /// Drawings on the video, as the page saved them.
+    #[cfg_attr(test, serde(default))]
+    pub marks: String,
+    #[cfg_attr(test, serde(default))]
+    pub tags: Vec<i64>,
 }
+
+#[derive(Serialize, Clone)]
+pub struct Tag {
+    pub id: i64,
+    pub name: String,
+    pub color: String,
+}
+
+const ITEMS: &str = "SELECT *, (SELECT group_concat(tag) FROM item_tags WHERE item=items.id) AS tags FROM items";
 
 /// Something that was shared, now or earlier.
 #[derive(Serialize, Clone)]
@@ -78,11 +102,14 @@ pub struct Library {
 
 /// ShadowPlay names files "Game 2026.12.26 - 17.19.22.01.mp4", and Instant Replay adds ".DVR".
 fn date_from_name(stem: &str) -> Option<i64> {
+    let local = |t: NaiveDateTime| Local.from_local_datetime(&t).earliest().map(|t| t.timestamp());
+    if let Some((_, stamp)) = moments::read_name(stem) {
+        return NaiveDateTime::parse_from_str(&stamp, "%Y-%m-%d %H-%M-%S").ok().and_then(local);
+    }
     let stem = stem.strip_suffix(".DVR").unwrap_or(stem);
     let at = stem.len().checked_sub(24)?;
     let stamp = stem.get(at..at + 21)?;
-    let t = NaiveDateTime::parse_from_str(stamp, "%Y.%m.%d - %H.%M.%S").ok()?;
-    Local.from_local_datetime(&t).earliest().map(|t| t.timestamp())
+    NaiveDateTime::parse_from_str(stamp, "%Y.%m.%d - %H.%M.%S").ok().and_then(local)
 }
 
 fn lower_ext(p: &Path) -> String {
@@ -117,6 +144,11 @@ fn to_item(r: &Row) -> rusqlite::Result<Item> {
         thumb: r.get("thumb")?,
         trim_start: r.get("trim_start")?,
         trim_end: r.get("trim_end")?,
+        title: r.get("title")?,
+        event: r.get("event")?,
+        tracks: r.get("tracks")?,
+        marks: r.get("marks")?,
+        tags: r.get::<_, Option<String>>("tags")?.map(|t| t.split(',').filter_map(|n| n.parse().ok()).collect()).unwrap_or_default(),
         path,
     })
 }
@@ -127,7 +159,9 @@ struct Found {
     kind: &'static str,
     size: i64,
     mtime: i64,
+    /// From the name when it has a date, otherwise when the file was written.
     taken: i64,
+    dated: bool,
 }
 
 fn walk(root: &Path) -> (Vec<Found>, bool) {
@@ -157,6 +191,9 @@ fn walk(root: &Path) -> (Vec<Found>, bool) {
         } else {
             continue;
         };
+        if kind == "image" && moments::is_preview(path) {
+            continue;
+        }
         let Ok(meta) = entry.metadata() else {
             complete = false;
             continue;
@@ -168,19 +205,21 @@ fn walk(root: &Path) -> (Vec<Found>, bool) {
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
         let rel = path.strip_prefix(root).unwrap_or(path);
-        let game = if rel.components().count() > 1 {
-            rel.components().next().unwrap().as_os_str().to_string_lossy().into()
-        } else {
-            String::new()
-        };
         let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        // ShadowPlay makes a folder for every game. Moments puts the game in the name.
+        let game = moments::read_name(&stem).map(|(game, _)| game).unwrap_or_else(|| {
+            let folders = rel.parent().into_iter().flat_map(Path::components).map(|c| c.as_os_str().to_string_lossy().to_string());
+            folders.take(1).find(|f| !moments::is_own_folder(f)).unwrap_or_default()
+        });
+        let named = date_from_name(&stem);
         found.push(Found {
             path: path.to_string_lossy().into(),
             game,
             kind,
             size: meta.len() as i64,
             mtime,
-            taken: date_from_name(&stem).unwrap_or(mtime),
+            taken: named.unwrap_or(mtime),
+            dated: named.is_some(),
         });
     }
     (found, complete)
@@ -222,18 +261,39 @@ impl Library {
                      COMMIT;",
                 )?;
             }
+            // Added in 0.4.0: SteelSeries Moments, tags and drawings. Clips that were already found are read once more for their details.
+            if db.query_row("SELECT count(*) FROM pragma_table_info('items') WHERE name='gone'", [], |r| r.get::<_, i64>(0))? == 0 {
+                db.execute_batch(
+                    "BEGIN;
+                     ALTER TABLE items ADD COLUMN title TEXT NOT NULL DEFAULT '';
+                     ALTER TABLE items ADD COLUMN event TEXT NOT NULL DEFAULT '';
+                     ALTER TABLE items ADD COLUMN times TEXT NOT NULL DEFAULT '';
+                     ALTER TABLE items ADD COLUMN tracks TEXT NOT NULL DEFAULT '';
+                     ALTER TABLE items ADD COLUMN marks TEXT NOT NULL DEFAULT '';
+                     ALTER TABLE items ADD COLUMN gone INTEGER NOT NULL DEFAULT 0;
+                     UPDATE items SET status=0 WHERE path GLOB '*__20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]__*';
+                     CREATE TABLE tags(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, color TEXT NOT NULL);
+                     CREATE TABLE item_tags(item INTEGER NOT NULL, tag INTEGER NOT NULL, PRIMARY KEY(item,tag)) WITHOUT ROWID;
+                     CREATE TRIGGER forget_tags AFTER DELETE ON items BEGIN DELETE FROM item_tags WHERE item=OLD.id; END;
+                     CREATE TRIGGER forget_tag AFTER DELETE ON tags BEGIN DELETE FROM item_tags WHERE tag=OLD.id; END;
+                     COMMIT;",
+                )?;
+            }
+            // Deleted files are only remembered for Undo, which doesn't outlive the app.
+            db.execute("DELETE FROM items WHERE gone=1", [])?;
             Ok(db)
         };
         let db = run().map_err(|e| e.to_string())?;
         Ok(Self { inner: Arc::new(Mutex::new(Inner { db, workers: 0 })), tools, cache })
     }
 
-    /// Files under the recordings folder plus the ones ZipClip made.
-    pub fn list(&self, root: &str, made: &str) -> Result<Vec<Item>, String> {
+    /// Files under the recordings folders plus the ones ZipClip made.
+    pub fn list(&self, roots: &[&str]) -> Result<Vec<Item>, String> {
         let inner = self.inner.lock().unwrap();
         let run = || -> rusqlite::Result<Vec<Item>> {
-            let mut q = inner.db.prepare_cached("SELECT * FROM items WHERE root IN (?,?) ORDER BY taken DESC, id DESC")?;
-            let rows = q.query_map([root, made], to_item)?.collect();
+            let marks = vec!["?"; roots.len()].join(",");
+            let mut q = inner.db.prepare_cached(&format!("{ITEMS} WHERE gone=0 AND root IN ({marks}) ORDER BY taken DESC, id DESC"))?;
+            let rows = q.query_map(params_from_iter(roots), to_item)?.collect();
             rows
         };
         run().map_err(|e| e.to_string())
@@ -282,7 +342,7 @@ impl Library {
 
     pub fn get(&self, id: i64) -> Result<Item, String> {
         let inner = self.inner.lock().unwrap();
-        inner.db.query_row("SELECT * FROM items WHERE id=?", [id], to_item).map_err(|e| e.to_string())
+        inner.db.query_row(&format!("{ITEMS} WHERE id=?"), [id], to_item).map_err(|e| e.to_string())
     }
 
     /// Compares the folder with the index. Returns true when something changed.
@@ -308,9 +368,14 @@ impl Library {
     fn sync(db: &mut Connection, root: &str, found: Vec<Found>, complete: bool) -> rusqlite::Result<Changes> {
         let mut changes = Changes::default();
         let tx = db.transaction()?;
+        // Files in the Recycle Bin are matched too, so that Undo brings back everything remembered about them.
+        let mut binned = std::collections::HashSet::new();
         let mut known: HashMap<String, (i64, i64, i64, Option<String>)> = {
-            let mut q = tx.prepare("SELECT path,id,size,mtime,thumb FROM items WHERE root=?")?;
+            let mut q = tx.prepare("SELECT path,id,size,mtime,thumb,gone FROM items WHERE root=?")?;
             let rows = q.query_map([root], |r| {
+                if r.get(5)? {
+                    binned.insert(r.get::<_, i64>(1)?);
+                }
                 Ok((r.get::<_, String>(0)?.to_lowercase(), (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
             })?;
             rows.collect::<rusqlite::Result<_>>()?
@@ -318,12 +383,23 @@ impl Library {
         let mut new = Vec::new();
         for f in found {
             match known.remove(&f.path.to_lowercase()) {
-                Some((_, size, mtime, _)) if size == f.size && mtime == f.mtime => {}
+                Some((id, size, mtime, _)) if size == f.size && mtime == f.mtime => {
+                    if binned.contains(&id) {
+                        // Its thumbnail went with it, so it is read again.
+                        tx.execute("UPDATE items SET gone=0, status=0, thumb=NULL WHERE id=?", [id])?;
+                        changes.any = true;
+                    }
+                    // Earlier versions didn't understand every name.
+                    let better = tx
+                        .prepare_cached("UPDATE items SET game=iif(?1='',game,?1), taken=iif(?2,?3,taken) WHERE id=?4 AND ((?1<>'' AND game<>?1) OR (?2 AND taken<>?3))")?
+                        .execute(params![f.game, f.dated, f.taken, id])?;
+                    changes.any |= better > 0;
+                }
                 Some((id, _, _, thumb)) => {
                     changes.any = true;
                     changes.old_thumbs.extend(thumb);
                     tx.execute(
-                        "UPDATE items SET size=?, mtime=?, taken=?, status=0, thumb=NULL, trim_start=0, trim_end=0 WHERE id=?",
+                        "UPDATE items SET size=?, mtime=?, taken=?, status=0, thumb=NULL, trim_start=0, trim_end=0, marks='', gone=0 WHERE id=?",
                         params![f.size, f.mtime, f.taken, id],
                     )?;
                 }
@@ -337,8 +413,8 @@ impl Library {
             if let Some((old, id)) = moved {
                 known.remove(&old);
                 tx.execute(
-                    "UPDATE items SET path=?, game=?, kind=?, taken=? WHERE id=?",
-                    params![f.path, f.game, f.kind, f.taken, id],
+                    "UPDATE items SET path=?1, game=iif(?2='',game,?2), kind=?3, taken=iif(?4,?5,taken), status=iif(gone,0,status), gone=0 WHERE id=?6",
+                    params![f.path, f.game, f.kind, f.dated, f.taken, id],
                 )?;
                 continue;
             }
@@ -352,20 +428,20 @@ impl Library {
                     .query_map(params![f.size, f.mtime, root], |r| Ok((r.get(0)?, r.get(1)?)))?
                     .collect::<rusqlite::Result<_>>()?;
                 if let Some((id, _)) = earlier.iter().find(|(_, p)| file_name(p) == file_name(&f.path) && !Path::new(p).exists()) {
-                    tx.execute("UPDATE items SET path=?, root=?, game=? WHERE id=?", params![f.path, root, f.game, id])?;
+                    tx.execute("UPDATE items SET path=?1, root=?2, game=iif(?3='',game,?3), status=iif(gone,0,status), gone=0 WHERE id=?4", params![f.path, root, f.game, id])?;
                     continue;
                 }
             }
             // The same file may already be indexed under a parent or child folder chosen earlier.
             tx.execute(
                 "INSERT INTO items(path,root,game,kind,size,mtime,taken) VALUES(?1,?2,?3,?4,?5,?6,?7)
-                 ON CONFLICT(path) DO UPDATE SET root=?2, game=?3, taken=?7, size=?5, mtime=?6,
-                    status=CASE WHEN size=?5 AND mtime=?6 THEN status ELSE 0 END",
-                params![f.path, root, f.game, f.kind, f.size, f.mtime, f.taken],
+                 ON CONFLICT(path) DO UPDATE SET root=?2, game=iif(?3='',game,?3), taken=iif(?8,?7,taken), size=?5, mtime=?6, gone=0,
+                    status=CASE WHEN size=?5 AND mtime=?6 AND gone=0 THEN status ELSE 0 END",
+                params![f.path, root, f.game, f.kind, f.size, f.mtime, f.taken, f.dated],
             )?;
         }
         if complete {
-            for (id, _, _, thumb) in known.into_values() {
+            for (id, _, _, thumb) in known.into_values().filter(|v| !binned.contains(&v.0)) {
                 changes.any = true;
                 changes.old_thumbs.extend(thumb);
                 tx.execute("DELETE FROM items WHERE id=?", [id])?;
@@ -380,7 +456,7 @@ impl Library {
         let mut inner = self.inner.lock().unwrap();
         let next = inner
             .db
-            .query_row("SELECT * FROM items WHERE status=0 ORDER BY taken DESC LIMIT 1", [], to_item)
+            .query_row(&format!("{ITEMS} WHERE status=0 AND gone=0 ORDER BY taken DESC LIMIT 1"), [], to_item)
             .optional()
             .ok()
             .flatten();
@@ -417,16 +493,108 @@ impl Library {
             {
                 let inner = self.inner.lock().unwrap();
                 // "status=3" skips the write if the file changed again while it was being read.
-                let _ = inner.db.execute(
-                    "UPDATE items SET duration=?,width=?,height=?,fps=?,codec=?,hdr=?,audio_tracks=?,status=?,thumb=? WHERE id=? AND status=3",
-                    params![info.duration, info.width, info.height, info.fps, info.codec, info.hdr, info.audio_tracks,
+                let noted = inner.db.execute(
+                    "UPDATE items SET duration=?,width=?,height=?,fps=?,codec=?,hdr=?,audio_tracks=?,tracks=?,status=?,thumb=? WHERE id=? AND status=3",
+                    params![info.duration, info.width, info.height, info.fps, info.codec, info.hdr, info.audio_tracks, info.tracks,
                             if readable { 1 } else { 2 }, thumb, item.id],
                 );
+                if let (Ok(1), Some(m)) = (noted, &info.moments) {
+                    let _ = Self::note_moments(&inner.db, &item, m);
+                }
             }
             if let Ok(done) = self.get(item.id) {
                 let _ = app.emit("item", done);
             }
         }
+    }
+
+    /// Keeps what Moments wrote in the file. A trim made in ZipClip stays, and so does what the file's name already told.
+    fn note_moments(db: &Connection, item: &Item, m: &moments::Details) -> rusqlite::Result<()> {
+        let times = m.times.iter().map(|t| format!("{t:.3}")).collect::<Vec<_>>().join(",");
+        let (from, to) = m.trim.unwrap_or_default();
+        let named = Path::new(&item.path).file_stem().is_some_and(|s| date_from_name(&s.to_string_lossy()).is_some());
+        db.execute(
+            "UPDATE items SET title=?1, event=?2, times=?3, game=iif(game='',?4,game), taken=ifnull(?5,taken),
+                trim_start=iif(trim_end=0,?6,trim_start), trim_end=iif(trim_end=0,?7,trim_end) WHERE id=?8",
+            params![m.title, m.event, times, m.game, m.taken.filter(|_| !named), from, to, item.id],
+        )
+        .map(|_| ())
+    }
+
+    /// When something happened in a clip, as far as Moments noted it.
+    pub fn times(&self, id: i64) -> Vec<f64> {
+        let inner = self.inner.lock().unwrap();
+        let text: String = inner.db.query_row("SELECT times FROM items WHERE id=?", [id], |r| r.get(0)).unwrap_or_default();
+        text.split(',').filter_map(|t| t.parse().ok()).collect()
+    }
+
+    pub fn tags(&self) -> Result<Vec<Tag>, String> {
+        let inner = self.inner.lock().unwrap();
+        let run = || -> rusqlite::Result<Vec<Tag>> {
+            let mut q = inner.db.prepare_cached("SELECT id,name,color FROM tags ORDER BY name COLLATE NOCASE")?;
+            let rows = q.query_map([], |r| Ok(Tag { id: r.get(0)?, name: r.get(1)?, color: r.get(2)? }))?.collect();
+            rows
+        };
+        run().map_err(|e| e.to_string())
+    }
+
+    /// Changes a tag, or makes a new one when there is no id. Returns the id.
+    pub fn save_tag(&self, id: Option<i64>, name: &str, color: &str) -> Result<i64, String> {
+        let name: String = name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(40).collect();
+        let hex = color.len() == 7 && color.starts_with('#') && color[1..].bytes().all(|c| c.is_ascii_hexdigit());
+        if name.is_empty() || !hex {
+            return Err("bad-tag".into());
+        }
+        // Compared here, because SQLite only knows upper and lower case for English letters.
+        if self.tags()?.iter().any(|t| Some(t.id) != id && t.name.to_lowercase() == name.to_lowercase()) {
+            return Err("tag-taken".into());
+        }
+        let inner = self.inner.lock().unwrap();
+        let run = || match id {
+            Some(id) => inner.db.execute("UPDATE tags SET name=?, color=? WHERE id=?", params![name, color, id]).map(|_| id),
+            None => inner.db.execute("INSERT INTO tags(name,color) VALUES(?,?)", params![name, color]).map(|_| inner.db.last_insert_rowid()),
+        };
+        run().map_err(|e| e.to_string())
+    }
+
+    pub fn delete_tag(&self, id: i64) -> Result<(), String> {
+        let inner = self.inner.lock().unwrap();
+        inner.db.execute("DELETE FROM tags WHERE id=?", [id]).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    pub fn set_tag(&self, ids: &[i64], tag: i64, on: bool) -> Result<(), String> {
+        let sql = if on { "INSERT OR IGNORE INTO item_tags(item,tag) SELECT ?1, id FROM tags WHERE id=?2" } else { "DELETE FROM item_tags WHERE item=?1 AND tag=?2" };
+        let mut inner = self.inner.lock().unwrap();
+        let mut run = || {
+            let tx = inner.db.transaction()?;
+            for id in ids {
+                tx.execute(sql, [*id, tag])?;
+            }
+            tx.commit()
+        };
+        run().map_err(|e: rusqlite::Error| e.to_string())
+    }
+
+    pub fn set_marks(&self, id: i64, marks: &str) -> Result<(), String> {
+        let inner = self.inner.lock().unwrap();
+        inner.db.execute("UPDATE items SET marks=? WHERE id=?", params![marks, id]).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    /// A clip that takes the place of a deleted video keeps its tags, title and date.
+    pub fn inherit(&self, old: i64, new: &Path) -> Result<(), String> {
+        let meta = std::fs::metadata(new).map_err(|e| e.to_string())?;
+        let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
+        let inner = self.inner.lock().unwrap();
+        let run = || {
+            // The deleted video may still hold the name, and has to keep its own line for Undo.
+            inner.db.execute("UPDATE items SET path=path||'|'||id WHERE gone=1 AND path=?", [new.to_string_lossy()])?;
+            inner.db.execute(
+                "INSERT INTO items(path,root,game,kind,size,mtime,taken,title,event) SELECT ?1,root,game,kind,?2,?3,taken,title,event FROM items WHERE id=?4",
+                params![new.to_string_lossy(), meta.len() as i64, mtime, old],
+            )?;
+            inner.db.execute("INSERT INTO item_tags(item,tag) SELECT ?1,tag FROM item_tags WHERE item=?2", [inner.db.last_insert_rowid(), old])
+        };
+        run().map(|_| ()).map_err(|e| e.to_string())
     }
 
     pub fn set_flag(&self, ids: &[i64], column: Flag, value: i64) -> Result<(), String> {
@@ -533,7 +701,7 @@ impl Library {
         }
         let inner = self.inner.lock().unwrap();
         for i in &gone {
-            let _ = inner.db.execute("DELETE FROM items WHERE id=?", [i.id]);
+            let _ = inner.db.execute("UPDATE items SET gone=1, thumb=NULL, review=0 WHERE id=?", [i.id]);
             if let Some(t) = &i.thumb {
                 let _ = std::fs::remove_file(t);
             }
@@ -569,7 +737,7 @@ mod tests {
     use super::*;
 
     fn found(path: &str, size: i64) -> Found {
-        Found { path: path.into(), game: "G".into(), kind: "video", size, mtime: 5, taken: 5 }
+        Found { path: path.into(), game: "G".into(), kind: "video", size, mtime: 5, taken: 5, dated: false }
     }
 
     fn library() -> Library {
@@ -603,7 +771,7 @@ mod tests {
     fn favourite_survives_a_rename_made_outside_the_app() {
         let lib = library();
         sync(&lib, vec![found("a.mp4", 10), found("b.mp4", 20)], true);
-        let id = lib.list("R", "").unwrap().iter().find(|i| i.path == "a.mp4").unwrap().id;
+        let id = lib.list(&["R"]).unwrap().iter().find(|i| i.path == "a.mp4").unwrap().id;
         lib.set_flag(&[id], Flag::Favorite, 1).unwrap();
         sync(&lib, vec![found("renamed.mp4", 10), found("b.mp4", 20)], true);
         let item = lib.get(id).unwrap();
@@ -633,7 +801,7 @@ mod tests {
         for _ in 0..2 {
             let lib = Library::open(&file, PathBuf::new(), Tools::new(PathBuf::new())).unwrap();
             sync(&lib, vec![found("a.mp4", 10), found("b.mp4", 20)], true);
-            let items = lib.list("R", "").unwrap();
+            let items = lib.list(&["R"]).unwrap();
             let get = |p: &str| items.iter().find(|i| i.path == p).unwrap();
             assert!(get("a.mp4").favorite && get("a.mp4").review == 1 && get("b.mp4").review == 2);
             assert!(get("a.mp4").status == 1 && get("a.mp4").trim_end == 0.0);
@@ -647,7 +815,7 @@ mod tests {
     fn trim_points_are_forgotten_when_the_file_changes() {
         let lib = library();
         sync(&lib, vec![found("a.mp4", 10)], true);
-        let id = lib.list("R", "").unwrap()[0].id;
+        let id = lib.list(&["R"]).unwrap()[0].id;
         lib.set_trim(id, 2.0, 4.0).unwrap();
         sync(&lib, vec![found("renamed.mp4", 10)], true);
         assert_eq!(lib.get(id).unwrap().trim_end, 4.0);
@@ -662,15 +830,15 @@ mod tests {
             Library::sync(&mut lib.inner.lock().unwrap().db, root, vec![found(path, 10)], true).unwrap();
         };
         scan("C:\\old", "C:\\zipclip-no-such\\old\\a.mp4");
-        let id = lib.list("C:\\old", "").unwrap()[0].id;
+        let id = lib.list(&["C:\\old"]).unwrap()[0].id;
         lib.set_flag(&[id], Flag::Favorite, 1).unwrap();
         scan("D:\\new", "D:\\zipclip-no-such\\new\\a.mp4");
-        let items = lib.list("D:\\new", "").unwrap();
+        let items = lib.list(&["D:\\new"]).unwrap();
         assert!(items.len() == 1 && items[0].id == id && items[0].favorite);
-        assert!(lib.list("C:\\old", "").unwrap().is_empty());
+        assert!(lib.list(&["C:\\old"]).unwrap().is_empty());
         // Another file that only happens to have the same size and time stays a file of its own.
         scan("D:\\third", "D:\\zipclip-no-such\\third\\b.mp4");
-        assert!(!lib.list("D:\\third", "").unwrap()[0].favorite);
+        assert!(!lib.list(&["D:\\third"]).unwrap()[0].favorite);
     }
 
     #[test]
@@ -686,12 +854,53 @@ mod tests {
     }
 
     #[test]
+    fn tags_come_back_with_undo() {
+        let lib = library();
+        sync(&lib, vec![found("a.mp4", 10), found("b.mp4", 20)], true);
+        let id = lib.list(&["R"]).unwrap().iter().find(|i| i.path == "a.mp4").unwrap().id;
+        let tag = lib.save_tag(None, " Best   wins ", "#ff0000").unwrap();
+        assert_eq!(lib.save_tag(None, "best wins", "#00ff00").unwrap_err(), "tag-taken");
+        assert_eq!(lib.save_tag(None, "x", "red").unwrap_err(), "bad-tag");
+        lib.set_tag(&[id], tag, true).unwrap();
+        lib.set_tag(&[id], tag, true).unwrap();
+        assert_eq!((lib.get(id).unwrap().tags, lib.tags().unwrap()[0].name.as_str()), (vec![tag], "Best wins"));
+        // Deleted, looked for, and then put back.
+        lib.inner.lock().unwrap().db.execute("UPDATE items SET gone=1 WHERE id=?", [id]).unwrap();
+        sync(&lib, vec![found("b.mp4", 20)], true);
+        assert_eq!(lib.list(&["R"]).unwrap().len(), 1);
+        sync(&lib, vec![found("a.mp4", 10), found("b.mp4", 20)], true);
+        let back = lib.list(&["R"]).unwrap();
+        assert!(back.len() == 2 && back.iter().any(|i| i.id == id && i.tags == [tag]));
+        lib.delete_tag(tag).unwrap();
+        assert!(lib.get(id).unwrap().tags.is_empty());
+    }
+
+    #[test]
+    fn moments_clips_keep_their_game_after_a_rename() {
+        let lib = library();
+        let clip = |path: &str, game: &str, dated| Found { path: path.into(), game: game.into(), kind: "video", size: 10, mtime: 5, taken: if dated { 100 } else { 5 }, dated };
+        // As version 0.3 saw it, without a game.
+        sync(&lib, vec![clip("x.mp4", "", false)], true);
+        sync(&lib, vec![clip("x.mp4", "VALORANT", true)], true);
+        let item = lib.list(&["R"]).unwrap().remove(0);
+        assert_eq!((item.game.as_str(), item.taken), ("VALORANT", 100));
+        sync(&lib, vec![clip("my ace.mp4", "", false)], true);
+        sync(&lib, vec![clip("my ace.mp4", "", false)], true);
+        let item = lib.get(item.id).unwrap();
+        assert_eq!((item.game.as_str(), item.taken, item.path.as_str()), ("VALORANT", 100, "my ace.mp4"));
+        let known = moments::Details { title: "Ace".into(), trim: Some((2.0, 6.0)), game: "Other".into(), taken: Some(200), ..Default::default() };
+        Library::note_moments(&lib.inner.lock().unwrap().db, &item, &known).unwrap();
+        let item = lib.get(item.id).unwrap();
+        assert_eq!((item.title.as_str(), item.game.as_str(), item.taken, item.trim_end), ("Ace", "VALORANT", 200, 6.0));
+    }
+
+    #[test]
     fn an_incomplete_scan_does_not_forget_files() {
         let lib = library();
         sync(&lib, vec![found("a.mp4", 10)], true);
         sync(&lib, vec![], false);
-        assert_eq!(lib.list("R", "").unwrap().len(), 1);
+        assert_eq!(lib.list(&["R"]).unwrap().len(), 1);
         sync(&lib, vec![], true);
-        assert_eq!(lib.list("R", "").unwrap().len(), 0);
+        assert_eq!(lib.list(&["R"]).unwrap().len(), 0);
     }
 }

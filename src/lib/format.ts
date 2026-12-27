@@ -69,5 +69,17 @@ export const lengthKey = (i: Item) => `l${bucket(i.duration, [30, 120, 600])}` a
 /** Made with ZipClip, as opposed to a recording. */
 export const isClip = (item: Item) => item.path.toLowerCase().startsWith((app.settings.clips_folder ?? app.defaultClips).toLowerCase() + "\\");
 
-/** Untouched ShadowPlay names repeat the date, which is shown anyway, so only the game is displayed. */
-export const label = (item: Item) => item.name.replace(/ \d{4}\.\d\d\.\d\d - [\d.]+(\.DVR)?$/, "");
+const MOMENTS = /^(.+)__\d{4}-\d\d-\d\d__\d\d-\d\d-\d\d(_trim)?(?!\d)(.*)$/;
+/**
+ * Untouched ShadowPlay and Moments names repeat the date, which is shown anyway, so only the game is displayed,
+ * or the title the clip was given in Moments.
+ */
+export function label(item: Item): string {
+  const m = MOMENTS.exec(item.name);
+  if (m) return (item.title || (item.game || m[1]) + (m[2] ? ` ${t("sTrimmed")}` : "")) + m[3];
+  return item.name.replace(/ \d{4}\.\d\d\.\d\d - [\d.]+(\.DVR)?$/, "");
+}
+
+/** What a sound track is. Files that don't say have the game first and then the microphone. */
+export const trackKind = (item: Item, i: number) => (item.tracks.split(",")[i] || (i ? "mic" : "game")) as "game" | "chat" | "mic";
+export const trackKinds = (item: Item) => Array.from({ length: item.audio_tracks }, (_, i) => trackKind(item, i));

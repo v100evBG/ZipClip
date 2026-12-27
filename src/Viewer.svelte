@@ -1,20 +1,25 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import { ArrowLeft, Camera, ChevronLeft, ChevronRight, Dices, Download, FolderOpen, Link, Minimize, Pencil, Star, Trash2 } from "@lucide/svelte";
-  import { app, replace, setFavorite, setTrim, surprise } from "./lib/app.svelte";
+  import { ArrowLeft, Camera, ChevronLeft, ChevronRight, Dices, Download, FolderOpen, Link, Minimize, Pencil, Shapes, Sparkles, Star, Trash2 } from "@lucide/svelte";
+  import { app, replace, setFavorite, setMarks, setTrim, surprise } from "./lib/app.svelte";
   import { binWithToast } from "./lib/bin";
   import { batch } from "./lib/batch.svelte";
   import * as f from "./lib/format";
   import { errorText, t } from "./lib/i18n";
   import { ask, job } from "./lib/job.svelte";
   import { stage, toggleFull, wake } from "./lib/playback.svelte";
-  import type { Item } from "./lib/types";
+  import { textOn } from "./lib/theme";
+  import { bake, parse, type Mark } from "./lib/marks";
+  import type { Highlight, Item } from "./lib/types";
   import { onDestroy, untrack } from "svelte";
   import ExportPanel from "./ExportPanel.svelte";
   import Loudness from "./Loudness.svelte";
+  import MarkBar from "./MarkBar.svelte";
+  import MarkLayer from "./MarkLayer.svelte";
   import Media from "./Media.svelte";
   import Player from "./Player.svelte";
   import SendBox from "./SendBox.svelte";
+  import TagMenu from "./TagMenu.svelte";
   import Timeline from "./Timeline.svelte";
 
   let item = $derived(app.items.find((i) => i.id === app.viewer?.id));
@@ -24,7 +29,8 @@
   /** Closed while Windows renames or moves the file, because an open file can't be changed. */
   let busy = $state(false);
   let released = $derived(busy || (batch.current !== null && batch.current === app.viewer?.id) || (job.running && job.kind === "replace" && job.request?.item.id === app.viewer?.id));
-  let start = $state(0), end = $state(0), time = $state(0), volume = $state(1), mic = $state(1);
+  let start = $state(0), end = $state(0), time = $state(0), volume = $state(1), mic = $state(1), chat = $state(1);
+  let marks = $state.raw<Mark[]>([]), selected = $state<number | null>(null), drawing = $state(false), highlight = $state.raw<Highlight | null>(null);
   let player = $state<Player>(), media = $state<HTMLDivElement>();
 
   $effect(() => { if (app.viewer && !item && !released) app.viewer = null; });
@@ -33,7 +39,11 @@
     clearTimeout(trimTimer);
     if (unsaved) setTrim(unsaved.id, unsaved.a, unsaved.b);
     unsaved = null;
+    clearTimeout(markTimer);
+    if (unsavedMarks) setMarks(unsavedMarks.id, unsavedMarks.json);
+    unsavedMarks = null;
   }
+  let unsavedMarks: { id: number; json: string } | null = null, markTimer = 0;
   // Start fresh for each file, but not when the same file is merely renamed or read again.
   // The length arrives a moment after a new file is found.
   let shown = $derived(item && `${item.id} ${item.duration}`);
@@ -47,7 +57,10 @@
       time = 0;
       start = trimmed ? item!.trim_start : 0;
       end = trimmed ? Math.min(item!.trim_end, item!.duration) : item!.duration;
-      volume = mic = 1;
+      volume = mic = chat = 1;
+      marks = parse(item!.marks);
+      selected = highlight = null;
+      drawing = false;
     });
   });
 
@@ -60,7 +73,24 @@
     unsaved = a === i.trim_start && b === i.trim_end ? null : { id: i.id, a, b };
     if (unsaved) trimTimer = window.setTimeout(saveTrim, 400);
   });
+  $effect(() => {
+    const json = marks.length ? JSON.stringify(marks) : "", i = untrack(() => item);
+    if (!i || i.kind !== "video") return;
+    clearTimeout(markTimer);
+    unsavedMarks = json === i.marks ? null : { id: i.id, json };
+    if (unsavedMarks) markTimer = window.setTimeout(saveTrim, 400);
+  });
+  let suggested = $derived(highlight && item && start < 0.05 && item.duration - end < 0.05 ? highlight : null);
+  function useHighlight() {
+    ({ start, end } = highlight!);
+    player?.pause();
+    player?.seek(start);
+  }
   onDestroy(saveTrim);
+  function draw() {
+    drawing = !drawing;
+    selected = null;
+  }
   function markStart() {
     if (time > end - 0.5) return;
     start = time;
@@ -115,11 +145,15 @@
   }
   function picture(tag: string) {
     player?.pause();
-    ask("save", { item: item!, options: {}, trimmed: false, summary: null, format: "picture", at: time }, shortName(tag));
+    ask("save", { item: item!, options: { marks: bake(marks.filter((m) => m.start <= time && m.end >= time), item!, true) }, trimmed: false, summary: null, format: "picture", at: time }, shortName(tag));
   }
   function key(e: KeyboardEvent) {
-    if (job.open || (e.target as HTMLElement).closest("input, select")) return;
-    if (e.key === "Escape" && !document.fullscreenElement) app.viewer = null;
+    if (job.open || (e.target as HTMLElement).closest("input, select, textarea")) return;
+    if (e.key === "Escape" && !document.fullscreenElement) {
+      if (drawing) return void (drawing = false);
+      app.viewer = null;
+    }
+    if (e.key === "Delete" && drawing && selected !== null) { marks = marks.filter((m) => m.id !== selected); selected = null; }
     // In a video the arrows move through the video itself.
     const picture = item?.kind === "image";
     if (e.key === "PageUp" || (picture && e.key === "ArrowLeft")) { e.preventDefault(); step(-1); }
@@ -132,7 +166,7 @@
     if (e.key === "F2") { e.preventDefault(); nameBox?.focus(); }
   }
   let info = $derived(item && [
-    f.game(item), `${item.date_label} ${item.time_label}`, f.size(item.size),
+    f.game(item), item.event, `${item.date_label} ${item.time_label}`, f.size(item.size),
     item.width && `${item.width} × ${item.height}${item.fps ? `, ${Math.round(item.fps)} fps` : ""}`,
     item.codec && f.codec(item) + (item.hdr ? " HDR" : ""),
   ].filter(Boolean).join("  ·  "));
@@ -161,7 +195,9 @@
       <div class="left">
         <div class="media" bind:this={media} data-fullscreen>
           {#if !released}{#key item.id}
-            {#if editable}<Player bind:this={player} {item} autoplay={app.settings.autoplay || app.viewer?.play} range={{ start, end }} gain={volume} {mic} arrows bind:time />{:else}<Media {item} autoplay={app.settings.autoplay} arrows />{/if}
+            {#if editable}<Player bind:this={player} {item} autoplay={app.settings.autoplay || app.viewer?.play} range={{ start, end }} gain={volume} {mic} {chat} arrows bind:time>
+              {#snippet overlay()}{#if marks.length}<MarkLayer item={item!} bind:marks bind:selected {time} editing={drawing && !stage.full} />{/if}{/snippet}
+            </Player>{:else}<Media {item} autoplay={app.settings.autoplay} arrows />{/if}
           {/key}{:else}<div class="wait"></div>{/if}
           {#if stage.full}
             <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -174,27 +210,32 @@
           {/if}
         </div>
         {#if editable}
-          {#key item.id}<Timeline {item} bind:start bind:end {time} onseek={jump} />
-            {#if item.audio_tracks}<Loudness {item} {start} {end} {time} onseek={(to) => jump(to, true)} />{/if}{/key}
-          <div class="row">
+          {#key item.id}<Timeline {item} bind:start bind:end {time} highlight={drawing ? null : suggested} onseek={jump} />
+            {#if drawing}<MarkBar {item} bind:marks bind:selected {time} ondone={draw} onseek={(to) => { player?.pause(); player?.seek(to); }} />
+            {:else if item.audio_tracks}<Loudness {item} {start} {end} {time} onseek={(to) => jump(to, true)} onhighlight={(part) => (highlight = part)} />{/if}{/key}
+          {#if !drawing}<div class="row">
             <button class="btn" title="{t('startHere')} (I)" onclick={markStart} disabled={time > end - 0.5}>{t("startHere")}</button>
             <button class="btn" title="{t('endHere')} (O)" onclick={markEnd} disabled={time < start + 0.5}>{t("endHere")}</button>
             <span class="num">{t("keeping", { n: f.clock(end - start), total: f.clock(item.duration) })}</span>
             {#if start > 0 || end < item.duration}<button class="btn plain" onclick={() => { start = 0; end = item!.duration; }}>{t("wholeVideo")}</button>{/if}
-            <button class="btn push" onclick={() => picture(t("sFrame"))}><Camera size={16} />{t("saveFrame")}</button>
-          </div>
+            {#if suggested}<button class="btn" title="{t('highlight', { a: f.clock(suggested.start), b: f.clock(suggested.end) })}. {t(suggested.known ? 'highlightKnown' : 'highlightLoud')}" onclick={useHighlight}><Sparkles size={16} /><span class="words">{t("highlight", { a: f.clock(suggested.start), b: f.clock(suggested.end) })}</span></button>{/if}
+            <button class={["btn push", { on: marks.length }]} title="{t('draw')}. {t('drawNote')}" onclick={draw}><Shapes size={16} /><span class="words">{t("draw")}</span>{#if marks.length}<span class="num">{marks.length}</span>{/if}</button>
+            <button class="btn" title={t("saveFrame")} onclick={() => picture(t("sFrame"))}><Camera size={16} /><span class="words">{t("saveFrame")}</span></button>
+          </div>{/if}
         {/if}
         <footer>
           <p class="dim num">{info}</p>
           <div class="acts">
           <button class={["btn plain", { on: item.favorite }]} aria-pressed={item.favorite} onclick={() => setFavorite(item!, !item!.favorite)}><Star size={16} fill={item.favorite ? "currentColor" : "none"} />{t("favorite")}</button>
-          <button class="btn plain" onclick={() => invoke("show_in_folder", { id: item!.id })}><FolderOpen size={16} />{t("showInFolder")}</button>
+          <TagMenu items={[item]} plain />
+          <button class="btn plain" title={t("showInFolder")} onclick={() => invoke("show_in_folder", { id: item!.id })}><FolderOpen size={16} /><span class="words">{t("showInFolder")}</span></button>
           <button class="btn plain del" disabled={item.favorite || released} title={item.favorite ? t("favoriteLocked") : undefined} onclick={remove}><Trash2 size={16} />{t("del")}</button>
+          <span class="mine">{#each app.tags.filter((g) => item!.tags.includes(g.id)) as g (g.id)}<span class="chip" style:background={g.color} style:color={textOn(g.color)}>{g.name}</span>{/each}</span>
           </div>
         </footer>
       </div>
       <aside>
-        {#if editable}{#key item.id}<ExportPanel {item} {start} {end} bind:volume bind:mic {shortName} />{/key}
+        {#if editable}{#key item.id}<ExportPanel {item} {start} {end} bind:volume bind:mic bind:chat {marks} {shortName} />{/key}
         {:else if item.kind === "image"}
           <div class="picture">
             <SendBox path={item.path} title={t("dragMe")} note={f.size(item.size)} thumb={item.thumb} />
@@ -226,6 +267,9 @@
   .error { color: var(--bad); min-height: 10px; padding: 2px 0; max-width: none; }
   .body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 284px; gap: 20px; }
   .left { min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+  /* A narrow window leaves room for the video by showing only the pictures on some buttons. */
+  .left { container-type: inline-size; }
+  @container (max-width: 640px) { .words { display: none; } }
   .media { flex: 1; min-height: 0; }
   .media:fullscreen { background: #000; }
   .media:fullscreen :global(.pic) { border-radius: 0; background: #000; }
@@ -250,6 +294,7 @@
   footer p { max-width: none; white-space: pre-wrap; font-size: 13px; }
   .acts { display: flex; margin: 2px 0 0 -13px; }
   @media (max-width: 920px) { .acts { margin-left: -8px; } .acts .btn { padding: 0 8px; gap: 6px; } }
+  .mine { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-left: auto; max-height: 36px; overflow: hidden; }
   .picture { display: grid; gap: 10px; }
   .del { color: var(--bad); }
   aside { min-height: 0; }

@@ -2,14 +2,15 @@
   import { invoke } from "@tauri-apps/api/core";
   import { CircleAlert, CircleCheck, ClipboardCopy, Download, Link, Replace } from "@lucide/svelte";
   import { app } from "./lib/app.svelte";
-  import { label, size } from "./lib/format";
+  import { label, size, trackKinds } from "./lib/format";
   import { exportError, t } from "./lib/i18n";
   import { ask, begin } from "./lib/job.svelte";
+  import { bake, type Mark } from "./lib/marks";
   import SendBox from "./SendBox.svelte";
   import { DISCORD, type Item, type Options, type Summary } from "./lib/types";
 
-  let { item, start, end, volume = $bindable(1), mic = $bindable(1), shortName }:
-    { item: Item; start: number; end: number; volume: number; mic: number; shortName: (tag: string) => string } = $props();
+  let { item, start, end, volume = $bindable(1), mic = $bindable(1), chat = $bindable(1), marks, shortName }:
+    { item: Item; start: number; end: number; volume: number; mic: number; chat: number; marks: Mark[]; shortName: (tag: string) => string } = $props();
 
   type Choice = "original" | "discord" | "small" | "own";
   let limits = $derived({ discord: DISCORD[app.settings.discord], small: 10 });
@@ -20,14 +21,15 @@
 
   let target = $derived(choice === "original" ? null : choice === "own" ? Math.max(1, own || 1) : limits[choice]);
   let trimmed = $derived(start > 0.05 || item.duration - end > 0.05);
-  let options = $derived<Options>({ start, end, target_mb: target, exact: exact && trimmed, volume, mic, ...adv });
+  let options = $derived<Options>({ start, end, target_mb: target, exact: exact && trimmed, volume, mic, chat, ...adv, marks: bake(marks, item, false) });
+  let kinds = $derived(trackKinds(item));
   let tag = $derived(target ? `${target} MB` : t(trimmed ? "sTrimmed" : "sCopy"));
   const GIF_SECONDS = 30;
   let width = $state(480);
   const other = (format: "gif" | "mp3" | "ogg") => ask("save", { ...request(), summary: null, format, width }, label(item));
   /** Without this, saving would only make a second copy of the same file. */
   let changed = $derived(target !== null || (!!summary && !summary.untouched));
-  const request = () => ({ item, options: $state.snapshot(options), trimmed, summary });
+  const request = () => ({ item, options: { ...$state.snapshot(options), marks: bake(marks, item, true) }, trimmed, summary });
 
   /** Straight to the clipboard, under the name a saved copy would get. */
   function clipboard() {
@@ -85,10 +87,14 @@
     </p>
   {/if}
 
+  {#if marks.length && !problem}<p class="dim small">{t(item.hdr ? "drawnHdr" : "drawnNote")}</p>{/if}
+
   {#if item.audio_tracks}
     <label class="sound">{t(item.audio_tracks > 1 ? "gameLevel" : "soundLevel", { n: Math.round(volume * 100) })}<input type="range" min="0" max="3" step="0.1" bind:value={volume} style:--at="{volume / 3 * 100}%" /></label>
-    {#if item.audio_tracks > 1}<label class="sound">{t("micLevel", { n: Math.round(mic * 100) })}<input type="range" min="0" max="3" step="0.1" bind:value={mic} style:--at="{mic / 3 * 100}%" /></label>
-      <p class="dim">{t("micNote")}</p>{/if}
+    {#if item.audio_tracks > 1}
+      {#if kinds.includes("chat")}<label class="sound">{t("chatLevel", { n: Math.round(chat * 100) })}<input type="range" min="0" max="3" step="0.1" bind:value={chat} style:--at="{chat / 3 * 100}%" /></label>{/if}
+      {#if kinds.includes("mic")}<label class="sound">{t("micLevel", { n: Math.round(mic * 100) })}<input type="range" min="0" max="3" step="0.1" bind:value={mic} style:--at="{mic / 3 * 100}%" /></label>{/if}
+      <p class="dim">{t(item.audio_tracks > 2 ? "tracksNote" : "micNote")}</p>{/if}
   {/if}
 
   <details>
@@ -100,7 +106,7 @@
       {#if !target}<label>{t("quality")}<select bind:value={adv.quality}><option value="high">{t("qHigh")}</option><option value="normal">{t("qNormal")}</option><option value="low">{t("qLow")}</option></select></label>{/if}
       {#if item.audio_tracks}
         <label>{t("audio")}<select bind:value={adv.audio}><option value="auto">{t("auto")}</option>
-          {#if item.audio_tracks > 1}<option value="mix">{t("aMix")}</option><option value="separate">{t("aSeparate")}</option><option value="game">{t("aGame")}</option><option value="mic">{t("aMic")}</option>{/if}
+          {#if item.audio_tracks > 1}<option value="mix">{t(item.audio_tracks > 2 ? "aMixAll" : "aMix")}</option><option value="separate">{t("aSeparate")}</option><option value="game">{t("aGame")}</option>{#if kinds.includes("mic")}<option value="mic">{t("aMic")}</option>{/if}{/if}
           <option value="none">{t("aNone")}</option></select></label>
       {/if}
     </div>

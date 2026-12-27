@@ -3,10 +3,10 @@
   import { onDestroy, onMount } from "svelte";
   import { clock } from "./lib/format";
   import { t } from "./lib/i18n";
-  import type { Item } from "./lib/types";
+  import type { Highlight, Item } from "./lib/types";
 
-  let { item, start = $bindable(), end = $bindable(), time, onseek }:
-    { item: Item; start: number; end: number; time: number; /** `head` is true when only the position moves and not one of the handles. */
+  let { item, start = $bindable(), end = $bindable(), time, highlight, onseek }:
+    { item: Item; start: number; end: number; time: number; /** A suggested part, marked on the pictures. */ highlight: Highlight | null; /** `head` is true when only the position moves and not one of the handles. */
       onseek: (to: number, head: boolean) => void } = $props();
 
   const COUNT = 12, SHORTEST = 0.5;
@@ -75,6 +75,7 @@
   <i class="cut" style:left="0" style:width={pct(start)}></i>
   <i class="cut" style:right="0" style:width={pct(item.duration - end)}></i>
   <i class="frame" style:left={pct(start)} style:right={pct(item.duration - end)}></i>
+  {#if highlight}<i class="best" style:left={pct(highlight.start)} style:width={pct(highlight.end - highlight.start)}></i>{/if}
   <i class="head" style:left={pct(time)}></i>
   {#each [["start", start], ["end", end]] as const as [which, value] (which)}
     <div class={["handle", which]} data-handle={which} style:left={pct(value)} role="slider" tabindex="0" aria-label={t(which === "start" ? "startHandle" : "endHandle")}
@@ -91,6 +92,7 @@
   .strip span { flex: 1; background: center / cover; }
   .cut { position: absolute; top: 3px; bottom: 3px; background: rgb(8 9 11 / 0.72); }
   .frame { position: absolute; inset-block: 0; border-block: 3px solid var(--accent); }
+  .best { position: absolute; inset-block: 3px; border: 2px dashed #fff; border-radius: 4px; background: color-mix(in srgb, var(--accent) 38%, transparent); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55); pointer-events: none; }
   .head { position: absolute; inset-block: 3px; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 2px rgb(0 0 0 / 0.8); pointer-events: none; }
   .handle { position: absolute; top: 0; bottom: 0; width: 14px; background: var(--accent); cursor: ew-resize; display: grid; place-items: center; }
   /* A larger grab area than what you see. */

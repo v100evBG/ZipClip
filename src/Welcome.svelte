@@ -3,15 +3,16 @@
   import { app, saveSettings } from "./lib/app.svelte";
   import { pickFolder } from "./lib/folder";
   import { t } from "./lib/i18n";
+  let found = $derived([app.suggested, app.moments].filter((f) => f !== null));
 </script>
 
 <div class="empty">
   <FolderOpen size={44} strokeWidth={1.4} />
   <h1>{t("welcome")}</h1>
-  {#if app.suggested}
+  {#if found.length}
     <p class="dim">{t("welcomeFound")}</p>
-    <p class="path">{app.suggested}</p>
-    <button class="btn primary big" onclick={() => saveSettings({ folder: app.suggested })}>{t("useFolder")}</button>
+    {#each found as folder (folder)}<p class="path">{folder}</p>{/each}
+    <button class="btn primary big" onclick={() => saveSettings({ folder: found[0], more_folders: found.slice(1) })}>{t(found.length > 1 ? "useFolders" : "useFolder")}</button>
     <button class="btn plain" onclick={pickFolder}>{t("otherFolder")}</button>
   {:else}
     <p class="dim">{t("welcomeNone")}</p>

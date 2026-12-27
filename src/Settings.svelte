@@ -1,9 +1,9 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import { Check, RefreshCw } from "@lucide/svelte";
+  import { Check, Plus, RefreshCw, X } from "@lucide/svelte";
   import Codecs from "./Codecs.svelte";
   import { app, installUpdate, saveSettings, toast } from "./lib/app.svelte";
-  import { clipsFolder, pickClipsFolder, pickFolder } from "./lib/folder";
+  import { addFolder, clipsFolder, pickClipsFolder, pickFolder } from "./lib/folder";
   import { batch } from "./lib/batch.svelte";
   import { job } from "./lib/job.svelte";
   import { t, updateError } from "./lib/i18n";
@@ -12,6 +12,8 @@
   const colors = ["#c42b1c", "#d9730d", "#ffc52e", "#1e8a4c", "#0f7f8c", "#0067c0", "#7a4fd0", "#c2388a"];
   let custom = $derived(app.settings.accent && !colors.includes(app.settings.accent) ? app.settings.accent : null);
 
+  /** Already in the library, on its own or as part of a bigger folder. */
+  const known = (folder: string) => [app.settings.folder, ...app.settings.more_folders].some((f) => f && `${folder}\\`.toLowerCase().startsWith(`${f}\\`.toLowerCase()));
   let checking = $state(false), answer = $state(""), found = $state<string | null>(null), key = $state("");
   async function check() {
     [checking, answer, found] = [true, "", null];
@@ -39,7 +41,14 @@
   <h1>{t("settings")}</h1>
   <div class="row">
     <h2>{t("folder")}</h2>
-    <div class="line"><span class="path">{app.settings.folder}</span><button class="btn" onclick={pickFolder}>{t("change")}</button></div>
+    <div class="line"><span class="path">{app.settings.folder}</span><button class="btn" onclick={pickFolder}>{t("change")}</button>
+      {#each app.settings.more_folders as folder (folder)}
+        <i class="break"></i><span class="path">{folder}</span><button class="btn plain" title={t("folderRemoveNote")} onclick={() => saveSettings({ more_folders: app.settings.more_folders.filter((f) => f !== folder) })}><X size={16} />{t("folderRemove")}</button>
+      {/each}
+      <i class="break"></i>
+      {#if app.moments && !known(app.moments)}<button class="btn" title={app.moments} onclick={() => addFolder(app.moments!)}><Plus size={16} />{t("folderMoments")}</button>{/if}
+      <button class="btn" onclick={() => addFolder()}><Plus size={16} />{t("folderAdd")}</button>
+    </div>
   </div>
   <div class="row">
     <h2>{t("clipsFolder")}</h2>
@@ -125,6 +134,7 @@
   .stack label:not(.check) { display: grid; gap: 4px; width: 340px; font-size: 13px; }
   .check { display: flex; align-items: center; gap: 10px; min-height: 28px; }
   .check input { width: 18px; height: 18px; margin: 0; }
+  .break { flex-basis: 100%; width: 0; height: 0; border: 0; }
   .path { overflow-wrap: anywhere; margin-right: 6px; }
   i { width: 16px; height: 16px; border-radius: 4px; border: 1px solid var(--ctl-line); }
   .swatch { width: 36px; height: 36px; border-radius: 7px; border: 1px solid var(--ctl-line); display: grid; place-items: center; padding: 0; }

@@ -14,7 +14,7 @@ fn user_key(path: &str) -> Option<RegKey> {
     RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(path, KEY_READ).ok()
 }
 
-/// The folder ShadowPlay is set to use, or Videos\NVIDIA when it can't be read.
+/// The folder ShadowPlay is set to use, or Videos\NVIDIA when it can't be read. None when there is neither.
 pub fn shadowplay_folder(videos: Option<PathBuf>) -> Option<PathBuf> {
     let from_nvidia = user_key(r"Software\NVIDIA Corporation\Global\ShadowPlay\NVSPCAPS")
         .and_then(|k| k.get_raw_value("DefaultPathW").ok())
@@ -24,8 +24,7 @@ pub fn shadowplay_folder(videos: Option<PathBuf>) -> Option<PathBuf> {
         })
         .filter(|p| p.is_dir());
     from_nvidia
-        .or_else(|| videos.as_ref().map(|v| v.join("NVIDIA")).filter(|p| p.is_dir()))
-        .or(videos)
+        .or_else(|| videos.map(|v| v.join("NVIDIA")).filter(|p| p.is_dir()))
 }
 
 /// Windows accent colour as #rrggbb.

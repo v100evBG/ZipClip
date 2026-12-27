@@ -1,23 +1,25 @@
 <script lang="ts">
   import { FastForward, Maximize, Minimize, Pause, Play, Rewind, StepBack, StepForward, Volume2, VolumeX } from "@lucide/svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { onMount } from "svelte";
+  import { onMount, type Snippet } from "svelte";
   import { app, src } from "./lib/app.svelte";
   import { ConvertedSource } from "./lib/converted";
-  import { clock } from "./lib/format";
+  import { clock, trackKind } from "./lib/format";
   import { t } from "./lib/i18n";
   import { playback, setMuted, setVolume, SPEEDS, stage, toggleFull, wake } from "./lib/playback.svelte";
   import type { Item } from "./lib/types";
   import Zoom from "./Zoom.svelte";
 
   // The parent recreates this component for each file ({#key}), so the item never changes here.
-  let { item, autoplay = false, review = false, loop = false, zoomed = $bindable(false), time = $bindable(0), range, gain = 1, mic = 1, arrows = false, mini = false }: {
+  let { item, autoplay = false, review = false, loop = false, zoomed = $bindable(false), time = $bindable(0), range, gain = 1, mic = 1, chat = 1, overlay, arrows = false, mini = false }: {
     item: Item; autoplay?: boolean; /** In Keep or delete, which has its own sound switch. */ review?: boolean; loop?: boolean; zoomed?: boolean; time?: number;
     /** While trimming, playback stays inside this part and the trim timeline replaces the slider, except in full screen. */
     range?: { start: number; end: number };
     gain?: number;
-    /** Level of a separate microphone track. */
-    mic?: number;
+    /** Levels of a separate microphone and voice chat. */
+    mic?: number; chat?: number;
+    /** Goes on top of the picture and zooms with it. */
+    overlay?: Snippet;
     /** Lets the arrow, Home, End and number keys move through the video. In full screen they always do. */
     arrows?: boolean;
     /** Fewer buttons, for small places. Full screen always has them all. */
@@ -37,31 +39,37 @@
     if (autoplay) video.play().catch(() => {});
   }
 
-  // Players only play the first sound track, so a separate microphone plays from its own file, in step with the video.
-  let voice: HTMLAudioElement | null = null, asked = false;
+  // Players only play the first sound track, so separate voices play from their own files, in step with the video.
+  let voices: { audio: HTMLAudioElement; kind: string }[] = [], asked = false, voiceCount = $state(0);
   $effect(() => {
     if (quiet || asked || item.audio_tracks < 2) return;
     asked = true;
-    invoke<string>("microphone", { id: item.id }).then((path) => {
-      if (!video) return;
-      const audio = new Audio();
-      audio.crossOrigin = "anonymous";
-      audio.src = src(path, item);
-      voice = audio;
-      hasVoice = true;
-      follow();
-    }).catch(() => {});
+    // One after another, because only one is copied out at a time.
+    (async () => {
+      for (let track = 1; track < item.audio_tracks; track++) {
+        const path = await invoke<string>("voice", { id: item.id, track });
+        if (!video) return;
+        const audio = new Audio();
+        audio.crossOrigin = "anonymous";
+        audio.src = src(path, item);
+        voices.push({ audio, kind: trackKind(item, track) });
+        voiceCount = voices.length;
+        follow();
+      }
+    })().catch(() => {});
   });
-  let hasVoice = $state(false);
+  const hush = () => { for (const { audio } of voices) audio.pause(); };
   function follow() {
-    if (!voice || !video) return;
-    voice.muted = quiet;
-    voice.volume = playback.volume;
-    voice.playbackRate = playback.rate;
-    if (Math.abs(voice.currentTime - video.currentTime) > 0.08 * Math.max(1, playback.rate)) voice.currentTime = video.currentTime;
+    if (!video) return;
     const go = !video.paused && !video.seeking && video.readyState > 2;
-    if (go && voice.paused) voice.play().catch(() => {});
-    if (!go && !voice.paused) voice.pause();
+    for (const { audio } of voices) {
+      audio.muted = quiet;
+      audio.volume = playback.volume;
+      audio.playbackRate = playback.rate;
+      if (Math.abs(audio.currentTime - video.currentTime) > 0.08 * Math.max(1, playback.rate)) audio.currentTime = video.currentTime;
+      if (go && audio.paused) audio.play().catch(() => {});
+      if (!go && !audio.paused) audio.pause();
+    }
   }
 
   $effect(() => {
@@ -86,7 +94,7 @@
     return () => {
       if (converted) converted.close();
       else { element.removeAttribute("src"); element.load(); }
-      voice?.pause();
+      hush();
       release();
       clearTimeout(hintTimer);
       mixer?.context.close();
@@ -131,23 +139,23 @@
   });
 
   // Players can't go above 100%, so louder previews go through the browser's audio mixer.
-  let mixer: { context: AudioContext; node: GainNode; out: AudioNode; voice?: GainNode } | null = null;
+  let mixer: { context: AudioContext; node: GainNode; out: AudioNode; voices: GainNode[] } | null = null;
   $effect(() => {
-    const micLevel = mic, withVoice = hasVoice;
-    if (!mixer && gain === 1 && (micLevel === 1 || !withVoice)) return;
+    const levels: Record<string, number> = { mic, chat, game: gain }, ready = voiceCount;
+    if (!mixer && gain === 1 && !voices.some((v) => levels[v.kind] !== 1)) return;
     if (!mixer) {
       const context = new AudioContext(), node = context.createGain(), limiter = context.createDynamicsCompressor();
       limiter.threshold.value = -1; limiter.knee.value = 0; limiter.ratio.value = 20; limiter.attack.value = 0.002;
       context.createMediaElementSource(video).connect(node).connect(limiter).connect(context.destination);
-      mixer = { context, node, out: limiter };
+      mixer = { context, node, out: limiter, voices: [] };
     }
     mixer.node.gain.value = gain;
-    if (withVoice && voice) {
-      if (!mixer.voice) {
-        mixer.voice = mixer.context.createGain();
-        mixer.context.createMediaElementSource(voice).connect(mixer.voice).connect(mixer.out);
+    for (let i = 0; i < ready; i++) {
+      if (!mixer.voices[i]) {
+        mixer.voices[i] = mixer.context.createGain();
+        mixer.context.createMediaElementSource(voices[i].audio).connect(mixer.voices[i]).connect(mixer.out);
       }
-      mixer.voice.gain.value = micLevel;
+      mixer.voices[i].gain.value = levels[voices[i].kind];
     }
     mixer.context.resume();
   });
@@ -220,7 +228,7 @@
   function key(e: KeyboardEvent) {
     const at = e.target as HTMLElement;
     if (e.ctrlKey || e.altKey || e.metaKey || document.querySelector("dialog[open]")) return;
-    if (at !== slider && at.closest("input, select")) return;
+    if (at !== slider && at.closest("input, select, textarea")) return;
     if (e.code === "Space" && at.closest("button")) return;
     const move = arrows || stage.full || at === slider;
     // By place on the keyboard, so they also work while typing in Bulgarian.
@@ -253,7 +261,8 @@
       <!-- svelte-ignore a11y_media_has_caption, a11y_click_events_have_key_events -->
       <video bind:this={video} crossorigin="anonymous" {loop} preload="metadata" onclick={() => !zoomed && toggle()} onloadedmetadata={metadata} onerror={trouble}
         ontimeupdate={tick} onplay={() => (paused = false)} onpause={() => { paused = true; follow(); }} onseeked={follow}
-        onwaiting={() => { waiting = true; voice?.pause(); }} onplaying={() => { ready(); follow(); }} oncanplay={ready}></video>
+        onwaiting={() => { waiting = true; hush(); }} onplaying={() => { ready(); follow(); }} oncanplay={ready}></video>
+      {@render overlay?.()}
     </Zoom>
     {#if failed}<p class="msg">{t("previewFailed")}</p>
     {:else if converting || waiting}<p class="msg small">{t("converting")}</p>{/if}

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check, Dices, Scissors, Search, Shrink, SlidersHorizontal, Star, Trash2, X } from "@lucide/svelte";
+  import { Check, Dices, Scissors, Search, Shrink, Sparkles, SlidersHorizontal, Star, Trash2, X } from "@lucide/svelte";
   import { app, setFavorite, setFavorites, surprise } from "./lib/app.svelte";
   import { batch, openBatch } from "./lib/batch.svelte";
   import { binWithToast } from "./lib/bin";
@@ -7,22 +7,24 @@
   import * as f from "./lib/format";
   import { t, type Key } from "./lib/i18n";
   import type { Item } from "./lib/types";
+  import { textOn } from "./lib/theme";
   import NameEdit from "./NameEdit.svelte";
   import Skim from "./Skim.svelte";
+  import TagMenu from "./TagMenu.svelte";
   import Thumb from "./Thumb.svelte";
   import Virtual from "./Virtual.svelte";
 
   const none = { size: "", length: "", resolution: "", codec: "" };
   const GAP = 14, SIDE = 20;
   let search = $state(""), from = $state(""), searchBox = $state<HTMLInputElement>(), width = $state(0);
-  let game = $state(""), kind = $state(""), sort = $state("newest"), group = $state("gDay");
+  let tag = $state(0), game = $state(""), kind = $state(""), sort = $state("newest"), group = $state("gDay");
   let favorites = $state(false), more = $state(false), extra = $state({ ...none });
 
   const sorts: Record<string, (a: Item, b: Item) => number> = {
     newest: (a, b) => b.taken - a.taken, oldest: (a, b) => a.taken - b.taken,
     largest: (a, b) => b.size - a.size, smallest: (a, b) => a.size - b.size,
     longest: (a, b) => b.duration - a.duration, shortest: (a, b) => a.duration - b.duration,
-    byName: (a, b) => a.name.localeCompare(b.name, app.settings.lang, { numeric: true }),
+    byName: (a, b) => f.label(a).localeCompare(f.label(b), app.settings.lang, { numeric: true }),
   };
   const groups: Record<string, (i: Item) => string> = {
     gDay: f.day, gMonth: f.month, gGame: f.game,
@@ -34,19 +36,22 @@
   let games = $derived(uniq(app.items.map(f.game)));
   let resolutions = $derived(uniq(app.items.map(f.resolution)));
   let codecs = $derived(uniq(app.items.map(f.codec)));
-  let filtering = $derived(!!(search.trim() || from || game || kind || favorites || Object.values(extra).some(Boolean)));
+  let filtering = $derived(!!(search.trim() || from || game || tag || kind || favorites || Object.values(extra).some(Boolean)));
 
   /** Every word has to appear in the name, game or date, in any order. */
   let words = $derived(search.toLowerCase().split(/\s+/).filter(Boolean));
+  const named = (i: Item) => app.tags.filter((g) => i.tags.includes(g.id));
+  // A deleted tag can't stay chosen.
+  $effect(() => { if (tag && !app.tags.some((g) => g.id === tag)) tag = 0; });
   const matches = (i: Item) => {
-    const text = `${i.name} ${f.game(i)} ${i.date_label} ${f.day(i)} ${f.month(i)}`.toLowerCase();
+    const text = `${i.name} ${i.title} ${i.event} ${named(i).map((g) => g.name).join(" ")} ${f.game(i)} ${i.date_label} ${f.day(i)} ${f.month(i)}`.toLowerCase();
     return words.every((w) => text.includes(w));
   };
   let shown = $derived(
     app.items
       .filter((i) =>
         (!words.length || matches(i)) && (!from || f.isClip(i) === (from === "clips")) &&
-        (!game || f.game(i) === game) && (!kind || i.kind === kind) && (!favorites || i.favorite) &&
+        (!game || f.game(i) === game) && (!tag || i.tags.includes(tag)) && (!kind || i.kind === kind) && (!favorites || i.favorite) &&
         (!extra.size || f.sizeKey(i) === extra.size) &&
         (!extra.length || (i.kind === "video" && f.lengthKey(i) === extra.length)) &&
         (!extra.resolution || f.resolution(i) === extra.resolution) && (!extra.codec || f.codec(i) === extra.codec))
@@ -117,7 +122,7 @@
   }
   function keys(e: KeyboardEvent) {
     find(e);
-    if (app.viewer || job.open || batch.open || (e.target as HTMLElement).closest("input, select, dialog")) return;
+    if (app.viewer || job.open || batch.open || (e.target as HTMLElement).closest("input, select, textarea, dialog")) return;
     if (e.ctrlKey && e.code === "KeyA") { e.preventDefault(); picked = new Set(order); }
     if (e.key === "Escape") picked = new Set();
     if (e.key === "Delete") remove();
@@ -131,6 +136,7 @@
   function clear() {
     search = from = game = kind = "";
     favorites = false;
+    tag = 0;
     extra = { ...none };
   }
 </script>
@@ -159,6 +165,7 @@
     <select class={{ on: kind }} bind:value={kind} aria-label={t("showOnly")}>
       <option value="">{t("everything")}</option><option value="video">{t("videos")}</option><option value="image">{t("images")}</option>
     </select>
+    {#if app.tags.length}<select class={{ on: tag }} bind:value={tag} aria-label={t("tags")}><option value={0}>{t("allTags")}</option>{#each app.tags as g (g.id)}<option value={g.id}>{g.name}</option>{/each}</select>{/if}
     <button class={["btn", { on: favorites }]} aria-pressed={favorites} onclick={() => (favorites = !favorites)}><Star size={16} fill={favorites ? "currentColor" : "none"} />{t("favorites")}</button>
     <select bind:value={sort} aria-label={t("sortBy")}>{@render options(Object.keys(sorts))}</select>
     <select bind:value={group} aria-label={t("groupBy")}>{@render options(Object.keys(groups))}</select>
@@ -183,7 +190,12 @@
               {#each line.items as item (item.id)}
                 <div class={["card", { picked: picked.has(item.id) }]}>
                   <button class="open" onclick={(e) => click(e, item.id)} onpointermove={(e) => skim(e, item)} onpointerleave={() => (hover = null)} aria-label="{f.label(item)}, {f.day(item)} {item.time_label}">
-                    <Thumb {item}>{#if skimming && hover?.id === item.id}<Skim {item} at={hover.at} />{/if}{#if f.isClip(item)}<span class="tag"><Scissors size={12} />{t("clip")}</span>{/if}</Thumb>
+                    <Thumb {item}>{#if skimming && hover?.id === item.id}<Skim {item} at={hover.at} />{/if}
+                      <span class="tags">
+                        {#each named(item) as g (g.id)}<span class="chip" style:background={g.color} style:color={textOn(g.color)}>{g.name}</span>{/each}
+                        {#if f.isClip(item)}<span class="chip note"><Scissors size={12} />{t("clip")}</span>{/if}
+                        {#if item.event}<span class="chip note"><Sparkles size={12} />{item.event}</span>{/if}
+                      </span></Thumb>
                   </button>
                   <div class="label"><NameEdit {item} onbusy={(on) => (renaming = on)} onpick={(e) => pickInstead(e, item.id)} /></div>
                   <span class="dim num">{group === "gDay" ? item.time_label : f.day(item)}, {f.size(item.size)}</span>
@@ -216,6 +228,7 @@
       <button class="btn plain" onclick={() => (picked = new Set())}>{t("selectNone")}</button>
       <span></span>
       <button class="btn" onclick={() => setFavorites(chosen.map((i) => i.id), !allFavorite)}><Star size={16} fill={allFavorite ? "currentColor" : "none"} />{t(allFavorite ? "removeFavorite" : "addFavorite")}</button>
+      <TagMenu items={chosen} />
       <button class="btn" disabled={!clips.length} onclick={() => openBatch(clips.map((i) => i.id))}><Shrink size={16} />{t("compress")}</button>
       <button class="btn danger" disabled={!removable.length || deleting} title={allFavorite ? t("favoriteLocked") : undefined} onclick={remove}><Trash2 size={16} />{t("del")}</button>
     </footer>
@@ -245,14 +258,16 @@
   .list { flex: 1; min-height: 0; }
   h2 { padding: 18px 20px 0; }
   .grid { display: grid; gap: 14px; padding: 0 20px; align-content: start; }
-  .tag { position: absolute; left: 6px; bottom: 6px; display: flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 4px; background: rgb(0 0 0 / 0.78); color: #fff; font-size: 12px; }
+  /* Leaves room for the length on the right. */
+  .tags { position: absolute; left: 6px; right: 56px; bottom: 6px; display: flex; flex-wrap: wrap-reverse; gap: 4px; max-height: 42px; overflow: hidden; }
+  .note { display: flex; align-items: center; gap: 4px; background: rgb(0 0 0 / 0.78); color: #fff; font-weight: 400; }
   .card { position: relative; min-width: 0; }
   .card.picked :global(.thumb) { outline: 3px solid var(--accent-line); outline-offset: -3px; }
   .tick { position: absolute; top: 6px; left: 6px; width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 2px solid #fff; border-radius: 7px; background: rgb(0 0 0 / 0.62); color: #fff; opacity: 0; transition: opacity 150ms ease-out; }
   .tick.on { background: var(--accent); color: var(--on-accent); }
   .card:hover .tick, .tick:focus-visible, .tick.show { opacity: 1; }
   footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 20px; border-top: 1px solid var(--line); background: var(--side); }
-  footer span { flex: 1; }
+  footer > span { flex: 1; }
   .open { display: grid; width: 100%; padding: 0; border: 0; background: none; text-align: left; border-radius: 7px; }
   .label { margin-top: 4px; padding-left: 5px; }
   .card > .dim { padding-left: 5px; }

@@ -3,12 +3,14 @@ import { listen } from "@tauri-apps/api/event";
 import { isClip } from "./format";
 import { t, updateError } from "./i18n";
 import { applyTheme } from "./theme";
-import type { Codecs, Item, Link, Settings, View } from "./types";
+import type { Codecs, Item, Link, Settings, Tag, View } from "./types";
 
 class App {
   ready = $state(false);
-  settings = $state<Settings>({ folder: null, lang: "en", theme: "system", accent: null, clips_folder: null, discord: "free", autoplay: true, surprise: "all", check_updates: true, update_repo: "", codecs_checked: false });
+  settings = $state<Settings>({ folder: null, more_folders: [], lang: "en", theme: "system", accent: null, clips_folder: null, discord: "free", autoplay: true, surprise: "all", check_updates: true, update_repo: "", codecs_checked: false });
   suggested = $state<string | null>(null);
+  /** Where SteelSeries Moments keeps its clips, if it is on this PC. */
+  moments = $state<string | null>(null);
   defaultClips = $state("");
   version = $state("");
   updateKey = $state(false);
@@ -21,6 +23,7 @@ class App {
   loaded = $state(false);
   missing = $state(false);
   links = $state.raw<Link[]>([]);
+  tags = $state.raw<Tag[]>([]);
   view = $state<View>("library");
   /** Files the open viewer steps through, and which one is showing. */
   viewer = $state.raw<{ ids: number[]; id: number; /** Opened with Surprise me: always starts playing and offers another surprise. */ play?: boolean } | null>(null);
@@ -37,7 +40,7 @@ export function paint() {
 }
 
 export async function saveSettings(change: Partial<Settings>) {
-  const folderChanged = (["folder", "clips_folder"] as const).some((k) => change[k] !== undefined && change[k] !== app.settings[k]);
+  const folderChanged = (["folder", "clips_folder", "more_folders"] as const).some((k) => change[k] !== undefined && String(change[k]) !== String(app.settings[k]));
   const next = { ...$state.snapshot(app.settings), ...change };
   await invoke("save_settings", { settings: next });
   app.settings = next;
@@ -77,9 +80,10 @@ async function look() {
 }
 
 export async function start() {
-  const s = await invoke<{ settings: Settings; suggested_folder: string | null; accent: string | null; region: string; default_clips: string; version: string; update_key: boolean }>("startup");
+  const s = await invoke<{ settings: Settings; suggested_folder: string | null; moments_folder: string | null; accent: string | null; region: string; default_clips: string; version: string; update_key: boolean }>("startup");
   app.settings = s.settings;
   app.suggested = s.suggested_folder;
+  app.moments = s.moments_folder;
   app.windowsAccent = s.accent ?? app.windowsAccent;
   app.region = s.region || "en-US";
   app.defaultClips = s.default_clips;
@@ -101,6 +105,7 @@ export async function start() {
   app.ready = true;
   findCodecs();
   loadLinks();
+  loadTags();
   addEventListener("focus", async () => {
     app.windowsAccent = (await invoke<string | null>("windows_accent")) ?? app.windowsAccent;
     paint();
@@ -128,6 +133,32 @@ export function replace(item: Item) {
 
 export async function loadLinks() {
   app.links = await invoke<Link[]>("list_links");
+}
+
+export async function loadTags() {
+  app.tags = await invoke<Tag[]>("list_tags");
+}
+/** Makes or changes a tag and returns its id. */
+export async function saveTag(tag: { id: number | null; name: string; color: string }) {
+  const id = await invoke<number>("save_tag", tag);
+  await loadTags();
+  return id;
+}
+export async function deleteTag(id: number) {
+  await invoke("delete_tag", { id });
+  app.items = app.items.map((i) => (i.tags.includes(id) ? { ...i, tags: i.tags.filter((n) => n !== id) } : i));
+  await loadTags();
+}
+export async function setTag(ids: number[], tag: number, on: boolean) {
+  await invoke("set_tag", { ids, tag, on });
+  const set = new Set(ids);
+  app.items = app.items.map((i) => (set.has(i.id) && i.tags.includes(tag) !== on ? { ...i, tags: on ? [...i.tags, tag] : i.tags.filter((n) => n !== tag) } : i));
+}
+
+/** Remembers the drawings on a video. */
+export async function setMarks(id: number, marks: string) {
+  app.items = app.items.map((i) => (i.id === id ? { ...i, marks } : i));
+  await invoke("set_marks", { id, marks });
 }
 
 /** The version makes the player fetch a file again when another one has taken its name. */
