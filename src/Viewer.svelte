@@ -1,7 +1,7 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import { ArrowLeft, Camera, ChevronLeft, ChevronRight, Download, FolderOpen, Link, Minimize, Pencil, Star, Trash2 } from "@lucide/svelte";
-  import { app, replace, setFavorite, setTrim } from "./lib/app.svelte";
+  import { ArrowLeft, Camera, ChevronLeft, ChevronRight, Dices, Download, FolderOpen, Link, Minimize, Pencil, Star, Trash2 } from "@lucide/svelte";
+  import { app, replace, setFavorite, setTrim, surprise } from "./lib/app.svelte";
   import { binWithToast } from "./lib/bin";
   import { batch } from "./lib/batch.svelte";
   import * as f from "./lib/format";
@@ -151,6 +151,7 @@
         <Pencil size={15} />
       </label>
       <span class="steps">
+        {#if app.viewer?.play}<button class="btn" title={t("surpriseNote")} onclick={surprise}><Dices size={17} />{t("surprise")}</button>{/if}
         <button class="btn icon" disabled={at <= 0} aria-label={t("previous")} title="{t('previous')} (Page Up)" onclick={() => step(-1)}><ChevronLeft size={19} /></button>
         <button class="btn icon" disabled={at >= app.viewer!.ids.length - 1} aria-label={t("next")} title="{t('next')} (Page Down)" onclick={() => step(1)}><ChevronRight size={19} /></button>
       </span>

@@ -6,8 +6,8 @@
   import type { Item } from "./lib/types";
   import Player from "./Player.svelte";
   import Zoom from "./Zoom.svelte";
-  let { item, autoplay = false, muted = false, loop = false, zoomed = $bindable(false), arrows = false, mini = false }:
-    { item: Item; autoplay?: boolean; muted?: boolean; loop?: boolean; zoomed?: boolean; arrows?: boolean; mini?: boolean } = $props();
+  let { item, autoplay = false, review = false, loop = false, zoomed = $bindable(false), arrows = false, mini = false }:
+    { item: Item; autoplay?: boolean; review?: boolean; loop?: boolean; zoomed?: boolean; arrows?: boolean; mini?: boolean } = $props();
   let failed = $state(false);
 </script>
 
@@ -15,7 +15,7 @@
 {#if batch.current === item.id}
   <div class="pic"><p class="msg">{t("shrinkingThis")}</p></div>
 {:else if item.kind === "video"}
-  <Player {item} {autoplay} {muted} {loop} {arrows} {mini} bind:zoomed />
+  <Player {item} {autoplay} {review} {loop} {arrows} {mini} bind:zoomed />
 {:else}
   <div class="pic">
     {#await invoke<string>("viewable_image", { id: item.id })}<p class="msg">{t("converting")}</p>{:then path}

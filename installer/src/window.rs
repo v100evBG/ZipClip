@@ -28,6 +28,49 @@ fn icon() -> HICON {
     unsafe { GetModuleHandleW(None).ok().and_then(|m| LoadIconW(Some(m.into()), PCWSTR(1 as _)).ok()).unwrap_or_default() }
 }
 
+pub enum Choice {
+    Update,
+    Reinstall,
+}
+
+/// Asked when ZipClip is already on this PC. None means the user cancelled.
+pub fn choose(options: &Options, version: &str) -> Option<Choice> {
+    const UPDATE: i32 = 101;
+    const REINSTALL: i32 = 102;
+    let title = HSTRING::from(pick(options, "ZipClip is already installed", "ZipClip вече е инсталиран"));
+    let content = HSTRING::from(if options.bulgarian {
+        format!("Инсталирана е версия {version}. И двете възможности запазват настройките, любимите и видеата ти. Ако ZipClip е отворен, ще бъде затворен.")
+    } else {
+        format!("Version {version} is installed. Both choices keep your settings, favorites and videos. If ZipClip is open, it will be closed.")
+    });
+    let update = HSTRING::from(pick(options, "Update\nGets the newest version and downloads only what changed.", "Обнови\nВзима най-новата версия и изтегля само промененото."));
+    let reinstall = HSTRING::from(pick(options, "Reinstall\nDownloads and installs everything again. Use it if ZipClip doesn't work properly.", "Инсталирай отново\nИзтегля и инсталира всичко отначало. Използвай го, ако ZipClip не работи както трябва."));
+    let buttons = [
+        TASKDIALOG_BUTTON { nButtonID: UPDATE, pszButtonText: PCWSTR(update.as_ptr()) },
+        TASKDIALOG_BUTTON { nButtonID: REINSTALL, pszButtonText: PCWSTR(reinstall.as_ptr()) },
+    ];
+    let config = TASKDIALOGCONFIG {
+        cbSize: size_of::<TASKDIALOGCONFIG>() as u32,
+        dwFlags: TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION | TDF_USE_HICON_MAIN,
+        dwCommonButtons: TDCBF_CANCEL_BUTTON,
+        pszWindowTitle: PCWSTR(windows::core::w!("ZipClip").0),
+        pszMainInstruction: PCWSTR(title.as_ptr()),
+        pszContent: PCWSTR(content.as_ptr()),
+        Anonymous1: TASKDIALOGCONFIG_0 { hMainIcon: icon() },
+        cButtons: buttons.len() as u32,
+        pButtons: buttons.as_ptr(),
+        nDefaultButton: UPDATE,
+        ..Default::default()
+    };
+    let mut pressed = 0;
+    unsafe { TaskDialogIndirect(&config, Some(&mut pressed), None, None) }.ok()?;
+    match pressed {
+        UPDATE => Some(Choice::Update),
+        REINSTALL => Some(Choice::Reinstall),
+        _ => None,
+    }
+}
+
 /// None means the user cancelled.
 pub fn show(options: &Options, progress: &Progress) -> Option<Result<(), String>> {
     let mut open = Open { options, progress, result: None, shown: String::new(), marquee: true };
@@ -55,6 +98,8 @@ unsafe extern "system" fn on_event(window: HWND, event: TASKDIALOG_NOTIFICATIONS
     let open = &mut *(data as *mut Open);
     let send = |message: TASKDIALOG_MESSAGES, w: usize, l: isize| SendMessageW(window, message.0 as u32, Some(WPARAM(w)), Some(LPARAM(l)));
     match event {
+        // Already on its way out. Another tick must not take the result a second time, because an error would then look like success.
+        TDN_TIMER if open.result.is_some() => {}
         TDN_CREATED => {
             send(TDM_SET_PROGRESS_BAR_MARQUEE, 1, 0);
         }
@@ -98,6 +143,38 @@ unsafe extern "system" fn on_event(window: HWND, event: TASKDIALOG_NOTIFICATIONS
         _ => {}
     }
     S_OK
+}
+
+/// The window takes the keyboard when it opens, and Cancel is its only button. A space or Enter meant for another
+/// program would otherwise stop everything without a word.
+pub fn ask_stop(options: &Options) -> bool {
+    const STOP: i32 = 101;
+    const GO_ON: i32 = 102;
+    let title = HSTRING::from(if options.update { pick(options, "Stop the update?", "Да спре ли обновяването?") } else { pick(options, "Stop the installation?", "Да спре ли инсталацията?") });
+    let text = HSTRING::from(if options.update {
+        pick(options, "ZipClip stays as it is. You can update it later.", "ZipClip остава както е. Може да го обновиш по-късно.")
+    } else {
+        pick(options, "You can open Setup again later.", "Може да отвориш инсталатора пак по-късно.")
+    });
+    let (go_on, stop) = (HSTRING::from(pick(options, "Keep going", "Продължи")), HSTRING::from(pick(options, "Stop", "Спри")));
+    let buttons = [
+        TASKDIALOG_BUTTON { nButtonID: GO_ON, pszButtonText: PCWSTR(go_on.as_ptr()) },
+        TASKDIALOG_BUTTON { nButtonID: STOP, pszButtonText: PCWSTR(stop.as_ptr()) },
+    ];
+    let config = TASKDIALOGCONFIG {
+        cbSize: size_of::<TASKDIALOGCONFIG>() as u32,
+        dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_USE_HICON_MAIN,
+        pszWindowTitle: PCWSTR(windows::core::w!("ZipClip").0),
+        pszMainInstruction: PCWSTR(title.as_ptr()),
+        pszContent: PCWSTR(text.as_ptr()),
+        Anonymous1: TASKDIALOGCONFIG_0 { hMainIcon: icon() },
+        cButtons: buttons.len() as u32,
+        pButtons: buttons.as_ptr(),
+        nDefaultButton: GO_ON,
+        ..Default::default()
+    };
+    let mut pressed = 0;
+    unsafe { TaskDialogIndirect(&config, Some(&mut pressed), None, None) }.is_ok() && pressed == STOP
 }
 
 pub fn ask_retry(options: &Options, error: &str) -> bool {

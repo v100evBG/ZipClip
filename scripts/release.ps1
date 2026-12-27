@@ -42,7 +42,28 @@ Copy-Item 'installer\target\release\ZipClip-Setup.exe' $out
 pnpm tauri build; Confirm-Ok 'Building ZipClip'
 Copy-Item "src-tauri\target\release\bundle\nsis\ZipClip_${version}_x64-setup.exe" "$out\ZipClip_${version}_x64.exe"
 
-foreach ($file in Get-ChildItem $out -Filter *.exe) {
+# What the installed app is made of. Updates compare it with what is on the PC and only download the packed files that changed.
+# FFmpeg isn't packed on its own: it hardly ever changes, and when it does the full package is used.
+function Compress-File($from, $to) {
+    $in = [IO.File]::OpenRead($from); $file = [IO.File]::Create($to)
+    $gz = New-Object IO.Compression.GZipStream $file, ([IO.Compression.CompressionLevel]::Optimal)
+    $in.CopyTo($gz); $gz.Dispose(); $file.Dispose(); $in.Dispose()
+}
+$parts = @([pscustomobject]@{ path = 'zipclip.exe'; from = "$root\src-tauri\target\release\zipclip.exe" })
+foreach ($folder in 'ffmpeg', 'setup') {
+    Get-ChildItem "src-tauri\resources\$folder" -File | Where-Object Name -ne '.gitkeep' | ForEach-Object { $parts += [pscustomobject]@{ path = "$folder/$($_.Name)"; from = $_.FullName } }
+}
+$list = foreach ($part in $parts) {
+    $asset = $null
+    if ($part.path -notlike 'ffmpeg/*') {
+        $asset = "$(Split-Path $part.path -Leaf).gz"
+        Compress-File $part.from "$out\$asset"
+    }
+    [ordered]@{ path = $part.path; sha256 = (Get-FileHash $part.from).Hash.ToLower(); size = (Get-Item $part.from).Length; asset = $asset }
+}
+[IO.File]::WriteAllText("$out\ZipClip_${version}_files.json", (@{ files = @($list) } | ConvertTo-Json -Depth 4))
+
+foreach ($file in Get-ChildItem $out | Where-Object Extension -in '.exe', '.json') {
     pnpm tauri signer sign --private-key-path $Key --password '""' --app-version $version $file.FullName | Out-Null; Confirm-Ok 'Signing'
     $sig = "$($file.FullName).sig"
     [IO.File]::WriteAllBytes("$($file.FullName).minisig", [Convert]::FromBase64String([IO.File]::ReadAllText($sig).Trim()))

@@ -49,7 +49,7 @@ pub struct Item {
     pub trim_end: f64,
 }
 
-/// An upload that hasn't expired yet.
+/// Something that was shared, now or earlier.
 #[derive(Serialize, Clone)]
 pub struct Link {
     pub id: i64,
@@ -58,6 +58,10 @@ pub struct Link {
     pub size: i64,
     pub expires: i64,
     pub date_label: String,
+    /// When it was shared. Unknown for links made before 0.3.2.
+    pub shared_label: Option<String>,
+    /// active, expired or deleted
+    pub state: &'static str,
 }
 
 struct Inner {
@@ -209,6 +213,15 @@ impl Library {
                      COMMIT;",
                 )?;
             }
+            // Added in 0.3.2, when old links started to be kept.
+            if db.query_row("SELECT count(*) FROM pragma_table_info('links') WHERE name='deleted'", [], |r| r.get::<_, i64>(0))? == 0 {
+                db.execute_batch(
+                    "BEGIN;
+                     ALTER TABLE links ADD COLUMN shared INTEGER NOT NULL DEFAULT 0;
+                     ALTER TABLE links ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+                     COMMIT;",
+                )?;
+            }
             Ok(db)
         };
         let db = run().map_err(|e| e.to_string())?;
@@ -231,8 +244,8 @@ impl Library {
         inner
             .db
             .execute(
-                "INSERT INTO links(bin,name,url,size,expires) VALUES(?,?,?,?,?)",
-                params![up.bin, name, up.url, size, up.expires],
+                "INSERT INTO links(bin,name,url,size,expires,shared) VALUES(?,?,?,?,?,?)",
+                params![up.bin, name, up.url, size, up.expires, chrono::Utc::now().timestamp()],
             )
             .map(|_| ())
             .map_err(|e| e.to_string())
@@ -241,12 +254,14 @@ impl Library {
     pub fn links(&self) -> Result<Vec<Link>, String> {
         let inner = self.inner.lock().unwrap();
         let run = || -> rusqlite::Result<Vec<Link>> {
-            inner.db.execute("DELETE FROM links WHERE expires < ?", [chrono::Utc::now().timestamp()])?;
-            let mut q = inner.db.prepare_cached("SELECT id,name,url,size,expires FROM links ORDER BY id DESC")?;
+            let now = chrono::Utc::now().timestamp();
+            let mut q = inner.db.prepare_cached("SELECT id,name,url,size,expires,shared,deleted FROM links ORDER BY id DESC")?;
             let rows = q
                 .query_map([], |r| {
-                    let expires = r.get(4)?;
-                    Ok(Link { id: r.get(0)?, name: r.get(1)?, url: r.get(2)?, size: r.get(3)?, expires, date_label: win::date_time_labels(expires).0 })
+                    let (expires, shared): (i64, i64) = (r.get(4)?, r.get(5)?);
+                    let state = if r.get(6)? { "deleted" } else if expires < now { "expired" } else { "active" };
+                    let shared_label = (shared > 0).then(|| win::date_time_labels(shared).0);
+                    Ok(Link { id: r.get(0)?, name: r.get(1)?, url: r.get(2)?, size: r.get(3)?, expires, date_label: win::date_time_labels(expires).0, shared_label, state })
                 })?
                 .collect();
             rows
@@ -254,7 +269,7 @@ impl Library {
         run().map_err(|e| e.to_string())
     }
 
-    /// Deletes the upload from the service first, and forgets it only when that worked.
+    /// Deletes the upload from the service first, and marks it as gone only when that worked.
     pub fn delete_link(&self, id: i64) -> Result<(), String> {
         let bin: String = {
             let inner = self.inner.lock().unwrap();
@@ -262,7 +277,7 @@ impl Library {
         };
         crate::share::delete(&bin)?;
         let inner = self.inner.lock().unwrap();
-        inner.db.execute("DELETE FROM links WHERE id=?", [id]).map(|_| ()).map_err(|e| e.to_string())
+        inner.db.execute("UPDATE links SET deleted=1 WHERE id=?", [id]).map(|_| ()).map_err(|e| e.to_string())
     }
 
     pub fn get(&self, id: i64) -> Result<Item, String> {
@@ -327,10 +342,25 @@ impl Library {
                 )?;
                 continue;
             }
+            // The whole folder may have been moved and then chosen again in its new place. The old entry carries over
+            // only when its own file is gone, so a copy doesn't take it away.
+            let indexed: i64 = tx.query_row("SELECT count(*) FROM items WHERE path=?", [&f.path], |r| r.get(0))?;
+            if indexed == 0 {
+                let file_name = |p: &str| p.rsplit(['\\', '/']).next().unwrap_or(p).to_lowercase();
+                let earlier: Vec<(i64, String)> = tx
+                    .prepare_cached("SELECT id,path FROM items WHERE size=? AND mtime=? AND root<>?")?
+                    .query_map(params![f.size, f.mtime, root], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .collect::<rusqlite::Result<_>>()?;
+                if let Some((id, _)) = earlier.iter().find(|(_, p)| file_name(p) == file_name(&f.path) && !Path::new(p).exists()) {
+                    tx.execute("UPDATE items SET path=?, root=?, game=? WHERE id=?", params![f.path, root, f.game, id])?;
+                    continue;
+                }
+            }
             // The same file may already be indexed under a parent or child folder chosen earlier.
             tx.execute(
                 "INSERT INTO items(path,root,game,kind,size,mtime,taken) VALUES(?1,?2,?3,?4,?5,?6,?7)
-                 ON CONFLICT(path) DO UPDATE SET root=?2, game=?3, size=?5, mtime=?6, taken=?7, status=0",
+                 ON CONFLICT(path) DO UPDATE SET root=?2, game=?3, taken=?7, size=?5, mtime=?6,
+                    status=CASE WHEN size=?5 AND mtime=?6 THEN status ELSE 0 END",
                 params![f.path, root, f.game, f.kind, f.size, f.mtime, f.taken],
             )?;
         }
@@ -473,7 +503,15 @@ impl Library {
             return Err("name-taken".into());
         }
         let inner = self.inner.lock().unwrap();
-        win::rename_no_replace(from, &to)?;
+        // The player may need a moment to let go of the file.
+        let mut tries = 0;
+        while let Err(e) = win::rename_no_replace(from, &to) {
+            tries += 1;
+            if tries > 10 {
+                return Err(e);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         inner
             .db
             .execute("UPDATE items SET path=? WHERE id=?", params![to.to_string_lossy(), id])
@@ -615,6 +653,36 @@ mod tests {
         assert_eq!(lib.get(id).unwrap().trim_end, 4.0);
         sync(&lib, vec![found("renamed.mp4", 11)], true);
         assert_eq!(lib.get(id).unwrap().trim_end, 0.0);
+    }
+
+    #[test]
+    fn marks_survive_moving_the_whole_folder() {
+        let lib = library();
+        let scan = |root: &str, path: &str| {
+            Library::sync(&mut lib.inner.lock().unwrap().db, root, vec![found(path, 10)], true).unwrap();
+        };
+        scan("C:\\old", "C:\\zipclip-no-such\\old\\a.mp4");
+        let id = lib.list("C:\\old", "").unwrap()[0].id;
+        lib.set_flag(&[id], Flag::Favorite, 1).unwrap();
+        scan("D:\\new", "D:\\zipclip-no-such\\new\\a.mp4");
+        let items = lib.list("D:\\new", "").unwrap();
+        assert!(items.len() == 1 && items[0].id == id && items[0].favorite);
+        assert!(lib.list("C:\\old", "").unwrap().is_empty());
+        // Another file that only happens to have the same size and time stays a file of its own.
+        scan("D:\\third", "D:\\zipclip-no-such\\third\\b.mp4");
+        assert!(!lib.list("D:\\third", "").unwrap()[0].favorite);
+    }
+
+    #[test]
+    fn old_links_are_kept_as_history() {
+        let lib = library();
+        let up = |bin: &str, expires| crate::share::Uploaded { bin: bin.into(), url: format!("https://x/{bin}"), expires };
+        let now = chrono::Utc::now().timestamp();
+        lib.add_link(&up("a", now - 10), "a.mp4", 1).unwrap();
+        lib.add_link(&up("b", now + 1000), "b.mp4", 1).unwrap();
+        let states: Vec<_> = lib.links().unwrap().iter().map(|l| l.state).collect();
+        assert_eq!(states, ["active", "expired"]);
+        assert!(lib.links().unwrap()[0].shared_label.is_some());
     }
 
     #[test]

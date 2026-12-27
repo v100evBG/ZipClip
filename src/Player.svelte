@@ -6,13 +6,13 @@
   import { ConvertedSource } from "./lib/converted";
   import { clock } from "./lib/format";
   import { t } from "./lib/i18n";
-  import { playback, setVolume, SPEEDS, stage, toggleFull, wake } from "./lib/playback.svelte";
+  import { playback, setMuted, setVolume, SPEEDS, stage, toggleFull, wake } from "./lib/playback.svelte";
   import type { Item } from "./lib/types";
   import Zoom from "./Zoom.svelte";
 
   // The parent recreates this component for each file ({#key}), so the item never changes here.
-  let { item, autoplay = false, muted = false, loop = false, zoomed = $bindable(false), time = $bindable(0), range, gain = 1, mic = 1, arrows = false, mini = false }: {
-    item: Item; autoplay?: boolean; muted?: boolean; loop?: boolean; zoomed?: boolean; time?: number;
+  let { item, autoplay = false, review = false, loop = false, zoomed = $bindable(false), time = $bindable(0), range, gain = 1, mic = 1, arrows = false, mini = false }: {
+    item: Item; autoplay?: boolean; /** In Keep or delete, which has its own sound switch. */ review?: boolean; loop?: boolean; zoomed?: boolean; time?: number;
     /** While trimming, playback stays inside this part and the trim timeline replaces the slider, except in full screen. */
     range?: { start: number; end: number };
     gain?: number;
@@ -27,8 +27,7 @@
   let video: HTMLVideoElement, box: HTMLDivElement;
   let converted: ConvertedSource | null = null;
   let duration = $state(0), paused = $state(true), waiting = $state(false), failed = $state(false), converting = $state(false);
-  // svelte-ignore state_referenced_locally
-  let quiet = $state(muted);
+  let quiet = $derived(review ? playback.reviewMuted : playback.muted);
 
   function convert() {
     if (converted || failed) return;
@@ -205,14 +204,14 @@
   const faster = (by: number) => speed(SPEEDS[Math.min(SPEEDS.length - 1, Math.max(0, SPEEDS.indexOf(playback.rate) + by))]);
   function volume(level: number) {
     setVolume(level);
-    quiet = playback.volume === 0;
+    setMuted(review, playback.volume === 0);
   }
   function louder(by: number) {
     volume((quiet ? 0 : playback.volume) + by);
     say(`${t("volume")} ${Math.round(playback.volume * 100)}%`);
   }
   function mute() {
-    quiet = !quiet;
+    setMuted(review, !quiet);
     if (!quiet && !playback.volume) setVolume(0.5);
     wake();
   }

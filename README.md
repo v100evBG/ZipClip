@@ -13,7 +13,7 @@ ZipClip tells you when there is a new version, and **Update now** installs it.
 
 ## What it does
 
-- **Library:** finds videos and screenshots in your ShadowPlay folder. Search by name, game or date, show only recordings or only your clips, and sort, filter and group by date, game, size, length, resolution or video format.
+- **Library:** move the mouse over a video to skim through it, click its name to rename it. It finds videos and screenshots in your ShadowPlay folder. Search by name, game or date, show only recordings or only your clips, and sort, filter and group by date, game, size, length, resolution or video format.
 - **Watch:** skip back and forward, change the speed from 0.25× to 4×, step frame by frame, and go through your files without leaving full screen.
 - **Trim:** drag the handles on the timeline, with the loudness of the game and microphone shown below. The handles stay where you left them. A quick cut keeps the exact quality, an exact cut starts on the very frame you chose.
 - **Make it fit:** pick Discord's free limit or any size, and the result always stays under it. Separate sound levels for the game and the microphone, video format, resolution, frame rate and audio tracks are there if you need them.
@@ -27,7 +27,7 @@ ZipClip tells you when there is a new version, and **Update now** installs it.
 - **Stats:** space, hours of footage and your most recorded games.
 - **Export to clipboard:** clips, GIFs, sound and pictures can be made just for pasting into a chat, without adding a file to your clips.
 - **Favorites:** protected from every kind of cleanup.
-- **Rename**, English and Bulgarian, light and dark mode, and your Windows accent color.
+- **Rename** in the library, while watching or in Keep or delete, English and Bulgarian, light and dark mode, and your Windows accent color.
 
 Deleted files go to the Recycle Bin and **Undo** brings them back. Originals are only replaced when you ask for it, and even then the old file goes to the Recycle Bin. New clips are saved in `Videos\ZipClip` unless you choose another folder. Your files never leave your PC unless you press **Get a link**. The app can also ask GitHub if there is a new version, which you can turn off in Settings.
 
@@ -76,7 +76,7 @@ In debug builds, set `ZIPCLIP_DATA` to an empty folder to use a throwaway profil
 
 ## Installer and updates
 
-`installer/` is a small program, `ZipClip-Setup.exe`. It asks GitHub for the newest release, replaces itself first if that release has a newer Setup, then downloads the ZipClip package and installs it. It only installs files signed with ZipClip's own key. **Update now** in the app starts the same program.
+`installer/` is a small program, `ZipClip-Setup.exe`. It asks GitHub for the newest release, replaces itself first if that release has a newer Setup, then downloads the ZipClip package and installs it. When ZipClip is already installed, it asks whether to update it or install it again, and keeps your settings and marks either way. An update compares the installed files with the list in the release (`ZipClip_*_files.json`) and downloads only the ones that changed. If that isn't possible, it gets the whole package. It only installs files signed with ZipClip's own key. **Update now** in the app starts the same program.
 
 To publish a version:
 

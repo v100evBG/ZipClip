@@ -23,7 +23,7 @@ class App {
   links = $state.raw<Link[]>([]);
   view = $state<View>("library");
   /** Files the open viewer steps through, and which one is showing. */
-  viewer = $state.raw<{ ids: number[]; id: number; /** Starts playing whatever the settings say. */ play?: boolean } | null>(null);
+  viewer = $state.raw<{ ids: number[]; id: number; /** Opened with Surprise me: always starts playing and offers another surprise. */ play?: boolean } | null>(null);
   toast = $state.raw<{ text: string; action?: { label: string; run: () => void } } | null>(null);
 }
 export const app = new App();
@@ -43,6 +43,10 @@ export async function saveSettings(change: Partial<Settings>) {
   app.settings = next;
   paint();
   if (folderChanged) {
+    app.viewer = null;
+    app.items = [];
+    // A look at the old folder may still be going, and must not count as the first one at the new folder.
+    while (refreshing) await refreshing;
     app.items = [];
     app.loaded = false;
     await refresh(true);
@@ -160,6 +164,8 @@ export function surprise() {
     const j = Math.floor(Math.random() * (i + 1));
     [ids[i], ids[j]] = [ids[j], ids[i]];
   }
+  // Never the one that is already open.
+  if (ids.length > 1 && ids[0] === app.viewer?.id) ids.push(ids.shift()!);
   app.viewer = { ids, id: ids[0], play: true };
 }
 

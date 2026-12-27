@@ -6,12 +6,13 @@
   import * as f from "./lib/format";
   import { t } from "./lib/i18n";
   import type { Item } from "./lib/types";
+  import NameEdit from "./NameEdit.svelte";
   import Media from "./Media.svelte";
   import Thumb from "./Thumb.svelte";
 
   let stage = $state<"pick" | "go" | "finish">("pick"), by = $state("byMonth"), kind = $state(""), source = $state("");
   let queue = $state<number[]>([]), pos = $state(0);
-  let dx = $state(0), dragging = $state(false), leaving = $state(0), zoomed = $state(false), busy = $state(false);
+  let dx = $state(0), dragging = $state(false), leaving = $state(0), zoomed = $state(false), busy = $state(false), renaming = $state(false);
   let from = 0;
 
   // Favourites never show up here: they are always kept.
@@ -140,13 +141,13 @@
       <div class="stage" onpointerdown={down} onclickcapture={swallow}>
         {#key item.id}
           <div class={["slide", { dragging }]} style:transform="translateX({leaving ? leaving * 900 : dx}px) rotate({leaving ? leaving * 8 : dx / 60}deg)" style:opacity={leaving ? 0 : 1}>
-            <Media {item} autoplay muted loop bind:zoomed />
+            {#if renaming}<div class="closed"></div>{:else}<Media {item} autoplay review loop bind:zoomed />{/if}
             {#if dx > 40 || leaving > 0}<span class="tag keep"><Check size={26} />{t("keep")}</span>{/if}
             {#if dx < -40 || leaving < 0}<span class="tag del"><Trash2 size={24} />{t("del")}</span>{/if}
           </div>
         {/key}
       </div>
-      <p class="info"><button class="btn plain icon" aria-label={t("showInFolder")} title="{t('showInFolder')}: {item.path}" onclick={() => invoke("show_in_folder", { id: item!.id })}><FolderOpen size={18} /></button><b title={item.path}>{item.name}.{item.ext}</b><span class="dim num">{f.game(item)}, {f.day(item)} {item.time_label}, {f.size(item.size)}</span></p>
+      <div class="info"><button class="btn plain icon" aria-label={t("showInFolder")} title="{t('showInFolder')}: {item.path}" onclick={() => invoke("show_in_folder", { id: item!.id })}><FolderOpen size={18} /></button>{#key item.id}<NameEdit {item} full onbusy={(on) => (renaming = on)} />{/key}<span class="dim num">{f.game(item)}, {f.day(item)} {item.time_label}, {f.size(item.size)}</span></div>
     {/if}
     <footer>
       <button class="btn danger big" onclick={() => decide(2)}><Trash2 size={20} />{t("del")}</button>
@@ -200,7 +201,8 @@
   .tag.keep { left: 22px; background: var(--ok); color: var(--bg); }
   .tag.del { right: 22px; background: var(--bad); color: var(--on-bad); }
   .info { display: flex; gap: 8px; align-items: center; justify-content: center; max-width: none; padding-bottom: 10px; }
-  .info b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .info :global(input) { max-width: 420px; }
+  .closed { height: 100%; border-radius: 9px; background: #0b0c0e; }
   .info span { flex: none; }
   .session footer { display: flex; justify-content: center; gap: 12px; margin-top: auto; }
   .session footer .danger, .session footer .primary { min-width: 170px; }

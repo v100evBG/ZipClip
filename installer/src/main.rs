@@ -3,6 +3,7 @@
 #![windows_subsystem = "windows"]
 
 mod release;
+mod small;
 mod window;
 
 use minisign_verify::{PublicKey, Signature};
@@ -18,8 +19,10 @@ const SETUP: &str = "ZipClip-Setup.exe";
 
 #[derive(Clone)]
 pub struct Options {
-    /// Started from the app to replace an installed version.
+    /// Replaces the installed version: started from the app, or chosen in Setup.
     update: bool,
+    /// Chosen in Setup: gets every file again.
+    reinstall: bool,
     /// This copy was just downloaded, so it must not replace itself again.
     fresh: bool,
     repo: String,
@@ -40,13 +43,23 @@ pub type Progress = Arc<Mutex<Step>>;
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
-    let options = Options {
+    let mut options = Options {
         update: args.iter().any(|a| a == "--update"),
+        reinstall: args.iter().any(|a| a == "--reinstall"),
         fresh: args.iter().any(|a| a == "--fresh"),
         repo: value("--repo").as_deref().and_then(release::repo).unwrap_or_else(|| release::HOME.into()),
         app: value("--app").map(PathBuf::from),
         bulgarian: value("--lang").map_or_else(window::windows_is_bulgarian, |l| l == "bg"),
     };
+    if !options.update && !options.reinstall {
+        if let Some((_, version)) = small::installed() {
+            match window::choose(&options, &version) {
+                Some(window::Choice::Update) => options.update = true,
+                Some(window::Choice::Reinstall) => options.reinstall = true,
+                None => return,
+            }
+        }
+    }
     loop {
         let progress: Progress = Arc::new(Mutex::new(Step::Looking));
         let (o, p) = (options.clone(), progress.clone());
@@ -54,18 +67,32 @@ fn main() {
             let result = install(&o, &p);
             *p.lock().unwrap() = Step::Finished(result);
         });
-        let error = match window::show(&options, &progress) {
-            Some(Ok(())) => return,
-            Some(Err(e)) => Some(e),
-            None => None, // Cancelled.
+        let result = loop {
+            if let Some(result) = window::show(&options, &progress) {
+                break result;
+            }
+            // Cancelled. The work goes on while the question is open.
+            if !window::ask_stop(&options) {
+                continue;
+            }
+            // Held until the program is gone, so that no file can start being replaced. Too late once that has begun.
+            let step = progress.lock().unwrap();
+            if matches!(*step, Step::Looking | Step::Downloading { .. }) {
+                open_app(&options);
+                std::process::exit(0);
+            }
         };
-        if error.is_some_and(|e| window::ask_retry(&options, &e)) {
-            continue;
+        let Err(error) = result else { return };
+        if !window::ask_retry(&options, &error) {
+            return open_app(&options);
         }
-        if let Some(app) = &options.app {
-            let _ = Command::new(app).spawn();
-        }
-        return;
+    }
+}
+
+/// The app closed for the update, so it comes back when there isn't one.
+fn open_app(options: &Options) {
+    if let Some(app) = &options.app {
+        let _ = Command::new(app).spawn();
     }
 }
 
@@ -78,13 +105,19 @@ fn install(options: &Options, progress: &Progress) -> Result<(), String> {
 
     if newest.is_newer() && !options.fresh {
         let new = temp.0.join(SETUP);
-        fetch(&newest, SETUP, key, &new, progress)?;
-        return hand_over(&new);
+        save(&newest, SETUP, key, &new, progress)?;
+        return hand_over(&new, options);
     }
 
+    if options.update && small::update(&newest, key, progress).is_some() {
+        return Ok(());
+    }
+    if small::test_entry().is_some() {
+        return Err("test: the full package would be installed now".into());
+    }
     let name = format!("ZipClip_{}_x64.exe", newest.version);
     let package = temp.0.join(&name);
-    fetch(&newest, &name, key, &package, progress)?;
+    save(&newest, &name, key, &package, progress)?;
     *progress.lock().unwrap() = Step::Installing;
     // /S no questions, /UPDATE keeps shortcuts as they are, /R opens ZipClip afterwards.
     let mut run = Command::new(&package);
@@ -97,7 +130,7 @@ fn install(options: &Options, progress: &Progress) -> Result<(), String> {
 }
 
 /// Puts the newer Setup in the place of this one and lets it carry on.
-fn hand_over(new: &Path) -> Result<(), String> {
+fn hand_over(new: &Path, options: &Options) -> Result<(), String> {
     let me = std::env::current_exe().map_err(|_| "disk".to_string())?;
     // A read-only place such as a USB stick: run a copy instead.
     let next = if self_replace::self_replace(new).is_ok() {
@@ -109,18 +142,31 @@ fn hand_over(new: &Path) -> Result<(), String> {
         std::fs::copy(new, &copy).map_err(|_| "disk".to_string())?;
         copy
     };
-    Command::new(next).args(std::env::args().skip(1)).arg("--fresh").spawn().map(|_| ()).map_err(|_| "install".into())
+    let mut run = Command::new(next);
+    run.args(std::env::args().skip(1)).arg("--fresh");
+    // It shouldn't ask again.
+    if options.update {
+        run.arg("--update");
+    } else if options.reinstall {
+        run.arg("--reinstall");
+    }
+    run.spawn().map(|_| ()).map_err(|_| "install".into())
 }
 
-/// Downloads one file of a release and keeps it only if its signature is right.
-fn fetch(from: &Release, name: &str, key: Option<&str>, to: &Path, progress: &Progress) -> Result<(), String> {
+fn save(from: &Release, name: &str, key: Option<&str>, to: &Path, progress: &Progress) -> Result<(), String> {
+    let data = fetch(from, name, key, |done, total| *progress.lock().unwrap() = Step::Downloading { done, total })?;
+    std::fs::write(to, data).map_err(|_| "disk".into())
+}
+
+/// Downloads one file of a release and accepts it only if its signature is right.
+fn fetch(from: &Release, name: &str, key: Option<&str>, step: impl FnMut(u64, u64)) -> Result<Vec<u8>, String> {
     let note = get(from, &format!("{name}.minisig"), key, |_, _| {})?;
-    let data = get(from, name, key, |done, total| *progress.lock().unwrap() = Step::Downloading { done, total })?;
+    let data = get(from, name, key, step)?;
     let note = String::from_utf8(note).map_err(|_| "signature".to_string())?;
     if !signed(&data, &note, name, &from.version) {
         return Err("signature".into());
     }
-    std::fs::write(to, data).map_err(|_| "disk".into())
+    Ok(data)
 }
 
 fn signed(data: &[u8], note: &str, name: &str, version: &str) -> bool {

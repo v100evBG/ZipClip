@@ -7,6 +7,8 @@
   import * as f from "./lib/format";
   import { t, type Key } from "./lib/i18n";
   import type { Item } from "./lib/types";
+  import NameEdit from "./NameEdit.svelte";
+  import Skim from "./Skim.svelte";
   import Thumb from "./Thumb.svelte";
   import Virtual from "./Virtual.svelte";
 
@@ -92,6 +94,20 @@
     if (chosen.length || e.ctrlKey || e.shiftKey) pick(id, e.shiftKey);
     else app.viewer = { ids: order, id };
   }
+  /** The clip under the mouse and how far along it, for the silent preview. */
+  let hover = $state.raw<{ id: number; at: number } | null>(null), renaming = $state(false);
+  let skimming = $derived(!renaming && !deleting && !app.viewer && !job.open && !batch.open && hover?.id !== batch.current);
+  function skim(e: PointerEvent, item: Item) {
+    if (item.kind !== "video" || item.status !== 1 || !(item.duration > 0)) return;
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    hover = { id: item.id, at: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) };
+  }
+  /** While choosing files, a click on a name chooses too. */
+  function pickInstead(e: MouseEvent, id: number) {
+    if (!chosen.length && !e.ctrlKey && !e.shiftKey) return false;
+    pick(id, e.shiftKey);
+    return true;
+  }
   async function remove() {
     if (deleting || !removable.length) return;
     deleting = true;
@@ -166,11 +182,11 @@
             <div class="grid" style:height="{line.height}px" style:grid-template-columns="repeat({columns}, minmax(0, 1fr))">
               {#each line.items as item (item.id)}
                 <div class={["card", { picked: picked.has(item.id) }]}>
-                  <button class="open" onclick={(e) => click(e, item.id)} aria-label="{f.label(item)}, {f.day(item)} {item.time_label}">
-                    <Thumb {item}>{#if f.isClip(item)}<span class="tag"><Scissors size={12} />{t("clip")}</span>{/if}</Thumb>
-                    <strong>{f.label(item)}</strong>
-                    <span class="dim num">{group === "gDay" ? item.time_label : f.day(item)}, {f.size(item.size)}</span>
+                  <button class="open" onclick={(e) => click(e, item.id)} onpointermove={(e) => skim(e, item)} onpointerleave={() => (hover = null)} aria-label="{f.label(item)}, {f.day(item)} {item.time_label}">
+                    <Thumb {item}>{#if skimming && hover?.id === item.id}<Skim {item} at={hover.at} />{/if}{#if f.isClip(item)}<span class="tag"><Scissors size={12} />{t("clip")}</span>{/if}</Thumb>
                   </button>
+                  <div class="label"><NameEdit {item} onbusy={(on) => (renaming = on)} onpick={(e) => pickInstead(e, item.id)} /></div>
+                  <span class="dim num">{group === "gDay" ? item.time_label : f.day(item)}, {f.size(item.size)}</span>
                   <button class={["tick", { on: picked.has(item.id), show: chosen.length }]} role="checkbox" aria-checked={picked.has(item.id)} title={t("select")} aria-label="{t('select')}: {f.label(item)}" onclick={(e) => pick(item.id, e.shiftKey)}>
                     {#if picked.has(item.id)}<Check size={18} strokeWidth={3} />{/if}
                   </button>
@@ -238,9 +254,8 @@
   footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 20px; border-top: 1px solid var(--line); background: var(--side); }
   footer span { flex: 1; }
   .open { display: grid; width: 100%; padding: 0; border: 0; background: none; text-align: left; border-radius: 7px; }
-  .open strong { font-weight: 600; margin-top: 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .open :global(img) { transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1); }
-  .open:hover :global(img) { transform: scale(1.035); }
+  .label { margin-top: 4px; padding-left: 5px; }
+  .card > .dim { padding-left: 5px; }
   .star { position: absolute; top: 6px; right: 6px; width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 7px; background: rgb(0 0 0 / 0.62); color: #fff; opacity: 0; transition: opacity 150ms ease-out; }
   .card:hover .star, .star:focus-visible, .star.fav { opacity: 1; }
 </style>

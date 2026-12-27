@@ -3,10 +3,21 @@ class Playback {
   volume = $state(1);
   /** Back to normal when the app starts again, so nobody wonders why everything is slow. */
   rate = $state(1);
+  muted = $state(false);
+  /** Keep or delete starts silent until the sound is turned on there, and remembers that. */
+  reviewMuted = $state(localStorage.reviewSound !== "1");
 }
 export const playback = new Playback();
 const saved = Number(localStorage.volume ?? 1);
 if (saved >= 0 && saved <= 1) playback.volume = saved;
+
+export function setMuted(review: boolean, to: boolean) {
+  if (!review) playback.muted = to;
+  else {
+    playback.reviewMuted = to;
+    localStorage.reviewSound = to ? "0" : "1";
+  }
+}
 
 export const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4];
 

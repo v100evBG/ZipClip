@@ -22,7 +22,7 @@ export const DISCORD = { free: 20, basic: 50, nitro: 500 };
 export type View = "library" | "review" | "space" | "stats" | "links" | "settings";
 export interface Disk { free: number; total: number; drive: string }
 
-export interface Link { id: number; name: string; url: string; size: number; expires: number; date_label: string }
+export interface Link { id: number; name: string; url: string; size: number; expires: number; date_label: string; shared_label: string | null; state: "active" | "expired" | "deleted" }
 export interface Options {
   start: number; end: number; target_mb: number | null; exact: boolean; volume: number; mic: number;
   audio: "auto" | "mix" | "separate" | "game" | "mic" | "none"; codec: "auto" | "h264" | "hevc" | "av1";
