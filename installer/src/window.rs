@@ -29,9 +29,9 @@ fn room(options: &Options) -> String {
     let Some(&(ffmpeg, app)) = SIZES.get() else { return String::new() };
     let mb = |n: u64| (n as f64 / 1e6).round() as u64;
     if options.bulgarian {
-        format!("\n\nМясто на компютъра: FFmpeg (за видеата) {} MB, ZipClip {} MB.", mb(ffmpeg), mb(app))
+        format!("\n\nМясто на компютъра:\nFFmpeg (за видеата): {} MB\nZipClip: {} MB", mb(ffmpeg), mb(app))
     } else {
-        format!("\n\nSpace on your PC: FFmpeg (video tools) {} MB, ZipClip {} MB.", mb(ffmpeg), mb(app))
+        format!("\n\nSpace on your PC:\nFFmpeg (video tools): {} MB\nZipClip: {} MB", mb(ffmpeg), mb(app))
     }
 }
 

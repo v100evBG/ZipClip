@@ -1,6 +1,11 @@
 /** What each version added, newest first. Add an entry here with every release. */
 export const CHANGELOG: { version: string; en: string[]; bg: string[] }[] = [
   {
+    version: "0.4.1",
+    en: ["The Expired list in Shared links shows only links that no longer work.", "Setup shows the space FFmpeg and ZipClip take on separate lines."],
+    bg: ["Изтекли в Споделени показва само линковете, които вече не работят.", "Инсталаторът показва мястото за FFmpeg и ZipClip на отделни редове."],
+  },
+  {
     version: "0.4.0",
     en: [
       "Draw text, arrows, boxes and blur on videos.",

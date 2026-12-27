@@ -7,29 +7,32 @@ A small Windows app for looking after NVIDIA ShadowPlay (NVIDIA App) and SteelSe
 1. Download [ZipClip-Setup.exe](https://github.com/v100evBG/ZipClip/releases/latest/download/ZipClip-Setup.exe).
 2. Open it. It downloads the newest version, installs it and opens ZipClip.
 
+While it works, Setup shows how much space FFmpeg (the video tools) and ZipClip itself will take on your PC.
+
 Windows may warn about an unknown publisher, because ZipClip isn't signed with a paid certificate. Press **More info**, then **Run anyway**. No administrator password is needed.
 
-ZipClip tells you when there is a new version, and **Update now** installs it.
+ZipClip tells you when there is a new version, and **Update now** installs it. Usually only the parts that changed are downloaded. After an update, a pop-up shows what is new, and the full change log is under Settings.
 
 ## What it does
 
-- **Library:** move the mouse over a video to skim through it, click its name to rename it. It finds videos and screenshots in your ShadowPlay folder, and you can add your SteelSeries Moments folder or any other in Settings. Search by name, game, date or tag, show only recordings or only your clips, and sort, filter and group by date, game, size, length, resolution or video format.
+- **Library:** move the mouse over a video to skim through it, click its name to rename it, and use the buttons under it to show it in its folder or delete it. It finds videos and screenshots in your ShadowPlay folder, and you can add your SteelSeries Moments folder or any other in Settings. Search by name, game, date or tag, show only recordings or only your clips, and sort, filter and group by date, game, size, length, resolution or video format.
 - **Watch:** skip back and forward, change the speed from 0.25× to 4×, step frame by frame, and go through your files without leaving full screen.
 - **Trim:** drag the handles on the timeline, with the loudness of the game and microphone shown below. The handles stay where you left them. A quick cut keeps the exact quality, an exact cut starts on the very frame you chose.
 - **Highlights:** the loudest moment of the game is marked on the timeline as a suggestion. If nothing clearly stands out, nothing is marked. For SteelSeries Moments clips it can use the moment that Moments saved.
 - **Draw on a video:** add text, arrows, boxes and blur, and choose when each one appears. They are saved with the video in ZipClip and only drawn into the copies you make, so the original stays untouched.
 - **Tags:** put your own colored tags on videos and pictures, see them in the library and filter by them.
-- **Make it fit:** pick Discord's free limit or any size, and the result always stays under it. Separate sound levels for the game, the microphone and voice chat, video format, resolution, frame rate and audio tracks are there if you need them.
-- **Share:** drag any file into Discord or copy it and paste, with no smaller copy needed if it already fits. Or get a link from [filebin.net](https://filebin.net) (no size limit, about a week), [tmpfiles.org](https://tmpfiles.org) (up to 100 MB, 10 minutes to 2 days) or [uguu.me](https://uguu.me) (up to 128 MB, 3 hours). Anyone with the link can download the file, and on filebin also delete it. You can use your own filebin server.
+- **Make it fit:** pick Discord's free limit or any size, and the result always stays under it. Separate sound levels for the game, the microphone and voice chat, video format, resolution, frame rate and audio tracks are there if you need them. Saved clips have the sound tracks combined into one unless you choose otherwise.
+- **Share:** drag any file into Discord or copy it and paste, with no smaller copy needed if it already fits. Or get a link from [filebin.net](https://filebin.net) (no size limit, about a week), [tmpfiles.org](https://tmpfiles.org) (up to 100 MB, 10 minutes to 2 days) or [uguu.me](https://uguu.me) (up to 128 MB, 3 hours). Anyone with the link can download the file, and on filebin also delete it. **Shared links** lets you copy a link, open it in your browser, download the file again or delete a filebin upload, and keeps the expired and deleted ones apart.
 - **Save a frame** as a picture, and turn HDR screenshots into normal ones.
 - **Keep or delete:** go through a year, a month, a game or a size group one file at a time and swipe to decide. Nothing is deleted until the end.
 - **Free up space:** the biggest files first, with a preview and the free space on your disk. Double-click one to open it.
-- **Shrink old recordings:** converts them to HEVC or AV1 instead of deleting them. This lowers the quality somewhat, and the originals go to the Recycle Bin.
+- **Shrink old recordings:** converts them to HEVC or AV1 instead of deleting them, and can lower the resolution too. It shows roughly how many Mbps each quality gives. This lowers the quality somewhat, and the originals go to the Recycle Bin.
 - **Several at once:** select files in the library to favorite, delete or make them smaller together.
 - **GIF, MP3 and OGG:** save a short part as a GIF, or just the sound.
 - **Stats:** space, hours of footage and your most recorded games.
 - **Export to clipboard:** clips, GIFs, sound and pictures can be made just for pasting into a chat, without adding a file to your clips.
 - **Favorites:** protected from every kind of cleanup.
+- **Your own servers:** in Settings you can upload to another filebin server and check another GitHub repository for updates.
 - **Rename** in the library, while watching or in Keep or delete, English and Bulgarian, light and dark mode, and your Windows accent color.
 
 Deleted files go to the Recycle Bin and **Undo** brings them back. Originals are only replaced when you ask for it, and even then the old file goes to the Recycle Bin. New clips are saved in `Videos\ZipClip` unless you choose another folder. Your files never leave your PC unless you press **Get a link**. The app can also ask GitHub if there is a new version, which you can turn off in Settings.

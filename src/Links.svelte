@@ -6,7 +6,8 @@
   import { exportError, t } from "./lib/i18n";
   let busy = $state(0), history = $state(false), loading = $state.raw(new Set<number>());
   let active = $derived(app.links.filter((l) => l.state === "active"));
-  let shown = $derived(history ? app.links : active);
+  let ended = $derived(app.links.filter((l) => l.state !== "active"));
+  let shown = $derived(history ? ended : active);
   loadLinks(); // Some may have expired since the last look.
 
   async function copy(url: string) {
@@ -44,7 +45,7 @@
   <header><h1>{t("links")}</h1><p class="dim">{t(history ? "linksHistory" : "linksIntro")}</p></header>
   <div class="tabs">
     <button class={["btn", { on: !history }]} aria-pressed={!history} onclick={() => (history = false)}>{t("linksActive")} <span class="num">{active.length}</span></button>
-    <button class={["btn", { on: history }]} aria-pressed={history} onclick={() => (history = true)}>{t("linksExpired")} <span class="num">{app.links.length}</span></button>
+    <button class={["btn", { on: history }]} aria-pressed={history} onclick={() => (history = true)}>{t("linksExpired")} <span class="num">{ended.length}</span></button>
   </div>
   <ul>
     {#each shown as l (l.id)}
