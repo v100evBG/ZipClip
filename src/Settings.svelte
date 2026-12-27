@@ -1,6 +1,6 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import { Check, Plus, RefreshCw, X } from "@lucide/svelte";
+  import { Check, Plus, RefreshCw, ScrollText, X } from "@lucide/svelte";
   import Codecs from "./Codecs.svelte";
   import { app, installUpdate, saveSettings, toast } from "./lib/app.svelte";
   import { addFolder, clipsFolder, pickClipsFolder, pickFolder } from "./lib/folder";
@@ -14,6 +14,16 @@
 
   /** Already in the library, on its own or as part of a bigger folder. */
   const known = (folder: string) => [app.settings.folder, ...app.settings.more_folders].some((f) => f && `${folder}\\`.toLowerCase().startsWith(`${f}\\`.toLowerCase()));
+  /** Saves a typed address, or puts the old one back and says what is wrong. */
+  async function saveTyped(input: HTMLInputElement, name: "update_repo" | "filebin_url") {
+    try {
+      await saveSettings({ [name]: input.value.trim() });
+      if (name === "update_repo") [answer, found] = ["", null];
+    } catch (e) {
+      input.value = app.settings[name];
+      toast(t(String(e) === "bad-repo" ? "eRepo" : "eServer"));
+    }
+  }
   let checking = $state(false), answer = $state(""), found = $state<string | null>(null), key = $state("");
   async function check() {
     [checking, answer, found] = [true, "", null];
@@ -43,7 +53,7 @@
     <h2>{t("folder")}</h2>
     <div class="line"><span class="path">{app.settings.folder}</span><button class="btn" onclick={pickFolder}>{t("change")}</button>
       {#each app.settings.more_folders as folder (folder)}
-        <i class="break"></i><span class="path">{folder}</span><button class="btn plain" title={t("folderRemoveNote")} onclick={() => saveSettings({ more_folders: app.settings.more_folders.filter((f) => f !== folder) })}><X size={16} />{t("folderRemove")}</button>
+        <i class="break"></i><span class="path">{folder}</span><button class="btn plain icon" aria-label="{t('folderRemove')}: {folder}" title="{t('folderRemove')}. {t('folderRemoveNote')}" onclick={() => saveSettings({ more_folders: app.settings.more_folders.filter((f) => f !== folder) })}><X size={16} /></button>
       {/each}
       <i class="break"></i>
       {#if app.moments && !known(app.moments)}<button class="btn" title={app.moments} onclick={() => addFolder(app.moments!)}><Plus size={16} />{t("folderMoments")}</button>{/if}
@@ -61,6 +71,13 @@
       {#each [["free", "dFree"], ["basic", "dBasic"], ["nitro", "dNitro"]] as const as [value, label] (value)}
         <button class={["btn", { on: app.settings.discord === value }]} aria-pressed={app.settings.discord === value} onclick={() => saveSettings({ discord: value })}>{t(label, { n: DISCORD[value] })}</button>
       {/each}
+    </div>
+  </div>
+  <div class="row">
+    <h2>{t("uploadServer")}</h2>
+    <div class="stack">
+      <input type="text" class="wide" placeholder="https://filebin.net" spellcheck="false" aria-label={t("uploadServer")} value={app.settings.filebin_url} onchange={(e) => saveTyped(e.currentTarget, "filebin_url")} />
+      <p class="dim">{t("uploadServerNote")}</p>
     </div>
   </div>
   <div class="row">
@@ -110,11 +127,13 @@
       {#if found}<div class="line"><b>{t("updateFound", { v: found })}</b><button class="btn primary" disabled={job.running || batch.running} onclick={installUpdate}>{t("updateNow")}</button></div>
       {:else if answer}<p role="status">{answer}</p>{/if}
       <label class="check"><input type="checkbox" checked={app.settings.check_updates} onchange={(e) => saveSettings({ check_updates: e.currentTarget.checked })} />{t("autoCheck")}</label>
+      <button class="btn" onclick={() => (app.changes = { since: null })}><ScrollText size={16} />{t("whatsNew")}</button>
+      <label>{t("updateRepo")}<input type="text" placeholder="v100evBG/ZipClip" spellcheck="false" value={app.settings.update_repo} onchange={(e) => saveTyped(e.currentTarget, "update_repo")} /></label>
+      <p class="dim">{t("updateRepoNote")}</p>
       <details>
         <summary>{t("privateRepo")}</summary>
         <div class="stack">
           <p class="dim">{t("privateNote")}</p>
-          <label>{t("repo")}<input type="text" placeholder="owner/name" spellcheck="false" value={app.settings.update_repo} onchange={(e) => saveSettings({ update_repo: e.currentTarget.value.trim() })} /></label>
           <label>{t("key")}<input type="password" autocomplete="off" placeholder={app.updateKey ? t("keySaved") : ""} bind:value={key} /></label>
           <div class="line"><button class="btn" disabled={!key.trim()} onclick={() => saveKey(key)}>{t("saveKey")}</button>{#if app.updateKey}<button class="btn" onclick={() => saveKey("")}>{t("removeKey")}</button>{/if}</div>
         </div>
@@ -132,6 +151,7 @@
   .stack { display: grid; gap: 12px; justify-items: start; }
   .stack .stack { padding-top: 10px; }
   .stack label:not(.check) { display: grid; gap: 4px; width: 340px; font-size: 13px; }
+  .wide { width: 340px; }
   .check { display: flex; align-items: center; gap: 10px; min-height: 28px; }
   .check input { width: 18px; height: 18px; margin: 0; }
   .break { flex-basis: 100%; width: 0; height: 0; border: 0; }

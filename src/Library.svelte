@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { Check, Dices, Scissors, Search, Shrink, Sparkles, SlidersHorizontal, Star, Trash2, X } from "@lucide/svelte";
+  import { Check, Dices, FolderOpen, Scissors, Search, Shrink, Sparkles, SlidersHorizontal, Star, Trash2, X } from "@lucide/svelte";
   import { app, setFavorite, setFavorites, surprise } from "./lib/app.svelte";
   import { batch, openBatch } from "./lib/batch.svelte";
   import { binWithToast } from "./lib/bin";
+  import { invoke } from "@tauri-apps/api/core";
   import { job } from "./lib/job.svelte";
   import * as f from "./lib/format";
   import { t, type Key } from "./lib/i18n";
@@ -71,7 +72,7 @@
 
   // The grid is laid out here instead of in CSS, so the list knows its height without drawing every clip.
   let columns = $derived(Math.max(1, Math.floor((width - SIDE * 2 + GAP) / (205 + GAP))));
-  let rowHeight = $derived(Math.ceil((((width - SIDE * 2 - GAP * (columns - 1)) / columns) * 9) / 16) + 66);
+  let rowHeight = $derived(Math.ceil((((width - SIDE * 2 - GAP * (columns - 1)) / columns) * 9) / 16) + 74);
   type Line = { key: string; height: number; title?: string; items: Item[] };
   let lines = $derived.by(() => {
     const out: Line[] = [];
@@ -118,6 +119,12 @@
     deleting = true;
     await binWithToast(removable.map((i) => i.id));
     picked = new Set();
+    deleting = false;
+  }
+  async function removeOne(id: number) {
+    if (deleting) return;
+    deleting = true;
+    if (await binWithToast([id])) picked = new Set([...picked].filter((i) => i !== id));
     deleting = false;
   }
   function keys(e: KeyboardEvent) {
@@ -198,7 +205,11 @@
                       </span></Thumb>
                   </button>
                   <div class="label"><NameEdit {item} onbusy={(on) => (renaming = on)} onpick={(e) => pickInstead(e, item.id)} /></div>
-                  <span class="dim num">{group === "gDay" ? item.time_label : f.day(item)}, {f.size(item.size)}</span>
+                  <div class="meta">
+                    <span class="dim num">{group === "gDay" ? item.time_label : f.day(item)}, {f.size(item.size)}</span>
+                    <button aria-label="{t('showInFolder')}: {f.label(item)}" title={t("showInFolder")} onclick={() => invoke("show_in_folder", { id: item.id })}><FolderOpen size={16} /></button>
+                    <button class="bin" disabled={item.favorite || deleting} aria-label="{t('del')}: {f.label(item)}" title={t(item.favorite ? "favoriteLocked" : "toBin")} onclick={() => removeOne(item.id)}><Trash2 size={16} /></button>
+                  </div>
                   <button class={["tick", { on: picked.has(item.id), show: chosen.length }]} role="checkbox" aria-checked={picked.has(item.id)} title={t("select")} aria-label="{t('select')}: {f.label(item)}" onclick={(e) => pick(item.id, e.shiftKey)}>
                     {#if picked.has(item.id)}<Check size={18} strokeWidth={3} />{/if}
                   </button>
@@ -270,7 +281,12 @@
   footer > span { flex: 1; }
   .open { display: grid; width: 100%; padding: 0; border: 0; background: none; text-align: left; border-radius: 7px; }
   .label { margin-top: 4px; padding-left: 5px; }
-  .card > .dim { padding-left: 5px; }
+  .meta { display: flex; align-items: center; gap: 2px; padding-left: 5px; }
+  .meta span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meta button { width: 30px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--dim); }
+  .meta button:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+  .meta .bin:hover:not(:disabled) { color: var(--bad); }
+  .meta button:disabled { opacity: 0.35; }
   .star { position: absolute; top: 6px; right: 6px; width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 7px; background: rgb(0 0 0 / 0.62); color: #fff; opacity: 0; transition: opacity 150ms ease-out; }
   .card:hover .star, .star:focus-visible, .star.fav { opacity: 1; }
 </style>

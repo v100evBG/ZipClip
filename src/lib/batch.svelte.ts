@@ -39,7 +39,7 @@ export function stopBatch() {
   invoke("cancel_job");
 }
 
-type How = { goal: "shrink"; codec: string; quality: string } | { goal: "copies"; target: number };
+type How = { goal: "shrink"; codec: string; quality: string; height: number } | { goal: "copies"; target: number };
 export async function runBatch(queue: number[], how: How) {
   if (batch.running || job.running || !queue.length) return;
   Object.assign(batch, { stage: "running", goal: how.goal, queue, at: 0, saved: 0, finished: 0, skipped: 0, failed: [], stopping: false });
@@ -53,7 +53,7 @@ export async function runBatch(queue: number[], how: How) {
     try {
       if (how.goal === "shrink") {
         batch.current = item.id;
-        const size = await invoke<number | null>("shrink_item", { id: item.id, codec: how.codec, quality: how.quality });
+        const size = await invoke<number | null>("shrink_item", { id: item.id, codec: how.codec, quality: how.quality, height: how.height });
         if (size === null) batch.skipped++;
         else {
           batch.saved += item.size - size;

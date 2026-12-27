@@ -4,7 +4,8 @@
   import { app } from "./lib/app.svelte";
   import { size } from "./lib/format";
   import { t } from "./lib/i18n";
-  import { ask, begin, job } from "./lib/job.svelte";
+  import { ask, begin, job, share } from "./lib/job.svelte";
+  import { filebinName, HOSTS, KEEP } from "./lib/hosts";
   import SendBox from "./SendBox.svelte";
 
   let box: HTMLDialogElement, copied = $state(false);
@@ -16,17 +17,21 @@
   const words = { lossless: "qLossless", good: "qGood", soft: "qSoft", poor: "qPoor" } as const;
   let q = $derived(job.request?.summary);
   let title = $derived(t(
-    job.stage === "ask" ? (job.kind === "replace" ? "replaceTitle" : job.request?.format ? "saveWhere" : "saveTitle")
+    job.stage === "ask" ? (job.kind === "replace" ? "replaceTitle" : job.kind === "link" ? "linkTitle" : job.request?.format ? "saveWhere" : "saveTitle")
     : job.stage === "running" ? (job.phase === "upload" ? "uploading" : "makingClip")
     : job.error ? "failed" : job.result?.url ? "linkCopied" : job.clipboard ? "clipboardReady" : "savedAs",
+    { host: job.host },
   ));
+  /** How big the upload will be. An estimate when the video still has to be made. */
+  let bytes = $derived(!job.request ? 0 : job.request.summary && !job.request.summary.untouched ? job.request.summary.bytes : job.request.item.size);
+  const tooBig = (limit: number | null) => limit !== null && bytes > limit;
   function submit(e: SubmitEvent) {
     e.preventDefault();
     begin();
   }
   /** The finished file in the library, once it has been read. */
   let made = $derived(job.result?.path ? app.items.find((i) => i.path === job.result!.path) : undefined);
-  const share = () => ask("link", { item: made!, options: {}, trimmed: false, summary: null });
+  const link = () => ask("link", { item: made!, options: {}, trimmed: false, summary: null });
   /** A new clip opens right away. A saved frame doesn't, so more can be taken from the same video. */
   function finish() {
     job.open = false;
@@ -50,11 +55,29 @@
     <button class="btn plain icon" aria-label={t("close")} onclick={() => (job.open = false)}><X size={17} /></button>
   </header>
 
-  {#if job.stage === "ask"}
+  {#if job.stage === "ask" && job.kind === "link"}
+    <div class="hosts">
+      <p class="dim">{t("uploadSize", { size: size(bytes) })}</p>
+      <button class="btn host" onclick={() => share("filebin")}>
+        <b>{filebinName()}</b><small>{t("noLimit")}. {t(filebinName() === "filebin.net" ? "kept7d" : "keptServer")}</small>
+      </button>
+      <div class="pair">
+        <button class="btn host" disabled={tooBig(HOSTS.tmpfiles)} onclick={() => share("tmpfiles")}>
+          <b>tmpfiles.org</b><small>{t("upTo", { n: 100 })}. {tooBig(HOSTS.tmpfiles) ? t("tooBig") : t("keptFor", { time: t(KEEP.find(([s]) => s === job.seconds)![1]) })}</small>
+        </button>
+        <label>{t("keepFor")}<select bind:value={job.seconds} disabled={tooBig(HOSTS.tmpfiles)}>{#each KEEP as [seconds, name] (seconds)}<option value={seconds}>{t(name)}</option>{/each}</select></label>
+      </div>
+      <button class="btn host" disabled={tooBig(HOSTS.uguu)} onclick={() => share("uguu")}>
+        <b>uguu.me</b><small>{t("upTo", { n: 128 })}. {tooBig(HOSTS.uguu) ? t("tooBig") : t("keptFor", { time: t("keep3h") })}</small>
+      </button>
+      <p class="dim note">{t("uploadNote")}</p>
+    </div>
+  {:else if job.stage === "ask"}
     <form onsubmit={submit}>
       {#if job.kind === "replace"}
         <p>{t("replaceText")}</p>
         {#if job.request?.trimmed}<p class="warn"><CircleAlert size={18} />{t("replaceTrim")}</p>{/if}
+        {#if job.request && job.request.item.audio_tracks > 1 && job.request.options.audio !== "separate"}<p class="warn"><CircleAlert size={18} />{t("replaceAudio")}</p>{/if}
         {#if q && q.quality !== "lossless"}<p class="warn"><CircleAlert size={18} />{t("replaceQuality", { h: q.height, fps: q.fps })}</p>{/if}
       {:else}
         <!-- svelte-ignore a11y_autofocus -->
@@ -83,16 +106,16 @@
     {#if job.error}<p>{job.error}</p>
     {:else if job.result?.url}
       <p class="link">{job.result.url}</p>
-      <p class="dim">{t("linkNote")}</p>
+      <p class="dim">{t("uploadNote")}</p>
     {:else if job.result?.path}
       {#if job.kind === "replace"}<p>{t(job.result.original_kept ? "originalKept" : "replaced")}</p>{/if}
       <SendBox path={job.result.path} title={t("dragMe")} note="{job.result.name}, {size(job.result.size)}" thumb={job.request?.item.thumb} />
     {/if}
     <div class="row">
       {#if job.clipboard}<button class="btn big wide" onclick={() => begin()}><Download size={17} />{t("alsoToPc")}</button>
-      {:else if job.result?.url}<button class="btn big" onclick={copy}><Link size={17} />{t(copied ? "copied" : "copyAgain")}</button>
+      {:else if job.result?.url}<button class="btn big" onclick={copy}><Link size={17} />{t(copied ? "copied" : "copy")}</button>
       {:else if job.result?.path}<button class="btn big" onclick={() => invoke("show_made", { path: job.result!.path })}><FolderOpen size={17} />{t("showInFolder")}</button>
-        {#if job.request?.format !== "mp3" && job.request?.format !== "ogg"}<button class="btn big" disabled={made?.status !== 1} onclick={share}><Link size={17} />{t("getLink")}</button>{/if}{/if}
+        {#if job.request?.format !== "mp3" && job.request?.format !== "ogg"}<button class="btn big" disabled={made?.status !== 1} onclick={link}><Link size={17} />{t("getLink")}</button>{/if}{/if}
       <button class={["btn primary big", { wide: job.result?.path }]} onclick={finish}>{t("done")}</button>
     </div>
     {#if job.result?.path && (job.clipboard || (job.request?.format !== "mp3" && job.request?.format !== "ogg"))}<p class="dim note">{t(job.clipboard ? "clipboardNote" : "linkNote")}</p>{/if}
@@ -119,6 +142,12 @@
   .bad:empty { display: none; }
   .warn { display: flex; gap: 9px; padding: 10px 12px; border-radius: 8px; background: var(--bad-soft); }
   .warn :global(svg) { color: var(--bad); margin-top: 1px; }
+  .hosts { display: grid; gap: 8px; }
+  .btn.host { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-content: center; gap: 1px; padding: 8px 12px; text-align: center; white-space: normal; overflow-wrap: anywhere; }
+  .host small { font-size: 13px; color: var(--dim); }
+  .pair { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .pair label { font-weight: 400; font-size: 13px; align-content: center; gap: 3px; }
+  .hosts .note { margin-top: 4px; }
   .link { user-select: text; -webkit-user-select: text; overflow-wrap: anywhere; padding: 9px 11px; margin-bottom: 8px; border-radius: 7px; background: var(--side); }
   .progress { display: flex; align-items: center; gap: 12px; }
   .progress b { min-width: 40px; text-align: right; }

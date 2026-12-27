@@ -22,7 +22,7 @@ export interface Tag { id: number; name: string; color: string }
 export interface Highlight { start: number; end: number; /** Noted by Moments, so not a guess. */ known: boolean }
 export interface Settings {
   folder: string | null; /** Other folders with recordings. */ more_folders: string[]; lang: "en" | "bg"; theme: "system" | "light" | "dark"; accent: string | null;
-  clips_folder: string | null; discord: "free" | "basic" | "nitro"; autoplay: boolean; surprise: "all" | "favorites" | "clips"; check_updates: boolean; update_repo: string; codecs_checked: boolean;
+  clips_folder: string | null; discord: "free" | "basic" | "nitro"; autoplay: boolean; surprise: "all" | "favorites" | "clips"; check_updates: boolean; update_repo: string; codecs_checked: boolean; filebin_url: string; last_version: string;
 }
 /** Which video formats Windows can play. */
 export interface Codecs { h264: boolean; hevc: boolean; av1: boolean; newest_hevc: boolean }
@@ -31,7 +31,8 @@ export const DISCORD = { free: 20, basic: 50, nitro: 500 };
 export type View = "library" | "review" | "space" | "stats" | "links" | "settings";
 export interface Disk { free: number; total: number; drive: string }
 
-export interface Link { id: number; name: string; url: string; size: number; expires: number; date_label: string; shared_label: string | null; state: "active" | "expired" | "deleted" }
+export interface Link { id: number; name: string; url: string; size: number; expires: number; date_label: string; shared_label: string | null; state: "active" | "expired" | "deleted"; service: Service }
+export type Service = "filebin" | "tmpfiles" | "uguu";
 export interface Options {
   start: number; end: number; target_mb: number | null; exact: boolean; volume: number; mic: number; chat: number;
   audio: "auto" | "mix" | "separate" | "game" | "mic" | "none"; codec: "auto" | "h264" | "hevc" | "av1";

@@ -2,8 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { app, loadLinks, refresh } from "./app.svelte";
 import { batch } from "./batch.svelte";
+import { filebinName } from "./hosts";
 import { exportError } from "./i18n";
-import type { Done, Item, Options, Summary } from "./types";
+import type { Done, Item, Options, Service, Summary } from "./types";
 
 type Kind = "save" | "replace" | "link";
 interface Request { item: Item; options: Partial<Options>; trimmed: boolean; summary: Summary | null; /** Something else than a video. */ format?: "gif" | "mp3" | "ogg" | "picture"; width?: number;
@@ -24,6 +25,10 @@ class Job {
   result = $state.raw<Done | null>(null);
   /** It finished while the pop-up was hidden. */
   unseen = $state(false);
+  /** Where a link is uploaded to, what that place is called, and how long tmpfiles keeps it. */
+  service = $state<Service>("filebin");
+  host = $state("filebin.net");
+  seconds = $state(3600);
   running = $derived(this.stage === "running");
 }
 export const job = new Job();
@@ -33,13 +38,18 @@ listen<{ phase: "convert" | "upload"; done: number }>("job", ({ payload }) => {
   job.done = payload.done;
 });
 
-/** Opens the pop-up, or returns false when something else is still being made. Saving asks for a name first and replacing asks to confirm, a link starts right away. */
+/** Opens the pop-up, or returns false when something else is still being made. Saving asks for a name first, replacing asks to confirm and a link asks where to upload. */
 export function ask(kind: Kind, request: Request, name = "") {
   if (job.running) return !(job.open = true);
   if (batch.running) return !(batch.open = true);
   Object.assign(job, { kind, request, name, error: "", result: null, stage: "ask", open: true });
-  if (kind === "link") begin();
   return true;
+}
+
+export function share(service: Service) {
+  job.service = service;
+  job.host = service === "filebin" ? filebinName() : service === "tmpfiles" ? "tmpfiles.org" : "uguu.me";
+  begin();
 }
 
 export async function begin(clipboard = false) {
@@ -49,7 +59,7 @@ export async function begin(clipboard = false) {
   try {
     const { name } = job, id = item.id;
     const result = await (
-      kind === "link" ? invoke<Done>("share_item", { id, options })
+      kind === "link" ? invoke<Done>("share_item", { id, options, service: job.service, seconds: job.seconds })
       : format === "picture" ? invoke<Done>("save_picture", { id, at: at ?? 0, name, clipboard, marks: options.marks ?? [] })
       : format ? invoke<Done>("export_other", { id, options, name, format, width: width ?? 480, clipboard })
       : clipboard ? invoke<Done>("clip_to_clipboard", { id, options, name })
@@ -65,7 +75,7 @@ export async function begin(clipboard = false) {
   } catch (e) {
     if (String(e) === "cancelled") Object.assign(job, { stage: "done", open: false, request: null });
     // A name can be corrected on the spot.
-    else Object.assign(job, { error: exportError(e), stage: String(e) === "bad-name" ? "ask" : "done", unseen: !job.open });
+    else Object.assign(job, { error: exportError(e, { host: job.host }), stage: String(e) === "bad-name" ? "ask" : "done", unseen: !job.open });
   }
 }
 

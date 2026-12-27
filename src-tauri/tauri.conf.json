@@ -10,7 +10,7 @@
   },
   "app": {
     "windows": [
-      { "title": "ZipClip", "width": 1180, "height": 780, "minWidth": 860, "minHeight": 600, "dragDropEnabled": false }
+      { "title": "ZipClip", "width": 1180, "height": 780, "minWidth": 1000, "minHeight": 640, "dragDropEnabled": false }
     ],
     "security": {
       "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data: blob:; media-src 'self' asset: http://asset.localhost blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost",

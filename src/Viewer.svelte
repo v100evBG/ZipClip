@@ -220,16 +220,16 @@
             {#if start > 0 || end < item.duration}<button class="btn plain" onclick={() => { start = 0; end = item!.duration; }}>{t("wholeVideo")}</button>{/if}
             {#if suggested}<button class="btn" title="{t('highlight', { a: f.clock(suggested.start), b: f.clock(suggested.end) })}. {t(suggested.known ? 'highlightKnown' : 'highlightLoud')}" onclick={useHighlight}><Sparkles size={16} /><span class="words">{t("highlight", { a: f.clock(suggested.start), b: f.clock(suggested.end) })}</span></button>{/if}
             <button class={["btn push", { on: marks.length }]} title="{t('draw')}. {t('drawNote')}" onclick={draw}><Shapes size={16} /><span class="words">{t("draw")}</span>{#if marks.length}<span class="num">{marks.length}</span>{/if}</button>
-            <button class="btn" title={t("saveFrame")} onclick={() => picture(t("sFrame"))}><Camera size={16} /><span class="words">{t("saveFrame")}</span></button>
+            <button class="btn icon" aria-label={t("saveFrame")} title={t("saveFrame")} onclick={() => picture(t("sFrame"))}><Camera size={17} /></button>
           </div>{/if}
         {/if}
         <footer>
           <p class="dim num">{info}</p>
           <div class="acts">
-          <button class={["btn plain", { on: item.favorite }]} aria-pressed={item.favorite} onclick={() => setFavorite(item!, !item!.favorite)}><Star size={16} fill={item.favorite ? "currentColor" : "none"} />{t("favorite")}</button>
+          <button class={["btn plain icon", { on: item.favorite }]} aria-pressed={item.favorite} aria-label={t("favorite")} title={t(item.favorite ? "removeFavorite" : "addFavorite")} onclick={() => setFavorite(item!, !item!.favorite)}><Star size={17} fill={item.favorite ? "currentColor" : "none"} /></button>
           <TagMenu items={[item]} plain />
-          <button class="btn plain" title={t("showInFolder")} onclick={() => invoke("show_in_folder", { id: item!.id })}><FolderOpen size={16} /><span class="words">{t("showInFolder")}</span></button>
-          <button class="btn plain del" disabled={item.favorite || released} title={item.favorite ? t("favoriteLocked") : undefined} onclick={remove}><Trash2 size={16} />{t("del")}</button>
+          <button class="btn plain icon" aria-label={t("showInFolder")} title={t("showInFolder")} onclick={() => invoke("show_in_folder", { id: item!.id })}><FolderOpen size={17} /></button>
+          <button class="btn plain icon del" disabled={item.favorite || released} aria-label={t("del")} title={t(item.favorite ? "favoriteLocked" : "toBin")} onclick={remove}><Trash2 size={17} /></button>
           <span class="mine">{#each app.tags.filter((g) => item!.tags.includes(g.id)) as g (g.id)}<span class="chip" style:background={g.color} style:color={textOn(g.color)}>{g.name}</span>{/each}</span>
           </div>
         </footer>
@@ -292,8 +292,7 @@
   .push { margin-left: auto; }
   footer { border-top: 1px solid var(--line); padding-top: 8px; }
   footer p { max-width: none; white-space: pre-wrap; font-size: 13px; }
-  .acts { display: flex; margin: 2px 0 0 -13px; }
-  @media (max-width: 920px) { .acts { margin-left: -8px; } .acts .btn { padding: 0 8px; gap: 6px; } }
+  .acts { display: flex; gap: 2px; margin: 2px 0 0 -8px; }
   .mine { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-left: auto; max-height: 36px; overflow: hidden; }
   .picture { display: grid; gap: 10px; }
   .del { color: var(--bad); }

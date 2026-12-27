@@ -46,6 +46,10 @@ struct Settings {
     update_repo: String,
     /// The question about missing video formats was already shown.
     codecs_checked: bool,
+    /// A filebin server to use instead of filebin.net. Empty uses filebin.net.
+    filebin_url: String,
+    /// The version that ran last, to show what is new after an update.
+    last_version: String,
 }
 
 impl Default for Settings {
@@ -63,6 +67,8 @@ impl Default for Settings {
             check_updates: true,
             update_repo: String::new(),
             codecs_checked: false,
+            filebin_url: String::new(),
+            last_version: String::new(),
         }
     }
 }
@@ -87,6 +93,8 @@ struct App {
     job: Mutex<Option<Arc<Job>>>,
     /// The last file made, so sharing right after saving doesn't convert twice.
     last_made: Mutex<Option<(i64, String, PathBuf)>>,
+    /// Shared files downloaded since the start, which may be shown in their folder.
+    downloaded: Mutex<Vec<PathBuf>>,
 }
 
 impl App {
@@ -109,7 +117,7 @@ impl App {
 
     /// Only files in the library's folders may be shown, copied or dragged.
     fn known(&self, path: &Path) -> bool {
-        self.roots().is_ok_and(|r| r.iter().any(|f| path.starts_with(f))) || path.starts_with(self.passing())
+        self.roots().is_ok_and(|r| r.iter().any(|f| path.starts_with(f))) || path.starts_with(self.passing()) || self.downloaded.lock().unwrap().iter().any(|d| d == path)
     }
 
     /// Files made only to be pasted somewhere. Emptied at every start together with the rest of `work`.
@@ -185,6 +193,16 @@ fn windows_accent() -> Option<String> {
 
 #[tauri::command(async)]
 fn save_settings(app: AppHandle, state: State<App>, settings: Settings) -> Res<()> {
+    // Only what was just typed is checked, so an old mistake can't stop other settings from being saved.
+    {
+        let old = state.settings.lock().unwrap();
+        if settings.filebin_url != old.filebin_url {
+            share::filebin_host(&settings.filebin_url)?;
+        }
+        if settings.update_repo != old.update_repo && !settings.update_repo.trim().is_empty() {
+            updates::repo(&settings.update_repo).ok_or("bad-repo")?;
+        }
+    }
     for f in [&settings.folder, &settings.clips_folder].into_iter().flatten().chain(&settings.more_folders) {
         allow_folder(&app, f)?;
     }
@@ -595,29 +613,30 @@ fn export_other(app: AppHandle, state: State<App>, id: i64, options: Options, fo
     done(path, None, false)
 }
 
-fn shrink_options(codec: String, quality: String) -> Options {
+fn shrink_options(codec: String, quality: String, height: i64) -> Options {
     // Never "high": that can leave the picture as it is and save nothing.
-    Options { codec, quality: if quality == "low" { quality } else { "normal".into() }, ..Options::default() }
+    // The sound tracks stay apart, because this replaces the recording itself.
+    Options { codec, height, audio: "separate".into(), quality: if quality == "low" { quality } else { "normal".into() }, ..Options::default() }
 }
 
 /// Expected size of each video after shrinking.
 #[tauri::command(async)]
-fn plan_shrink(state: State<App>, ids: Vec<i64>, codec: String, quality: String) -> Vec<(i64, u64)> {
-    let options = shrink_options(codec, quality);
+fn plan_shrink(state: State<App>, ids: Vec<i64>, codec: String, quality: String, height: i64) -> Vec<(i64, u64)> {
+    let options = shrink_options(codec, quality, height);
     ids.into_iter().filter_map(|id| Some((id, export::plan(&state.library.get(id).ok()?, &options).ok()?.summary.bytes))).collect()
 }
 
 /// Converts one video to a smaller format in place. Returns the new size, or None when it wouldn't get
 /// at least a tenth smaller and was left alone.
 #[tauri::command(async)]
-fn shrink_item(app: AppHandle, window: WebviewWindow, state: State<App>, id: i64, codec: String, quality: String) -> Res<Option<u64>> {
+fn shrink_item(app: AppHandle, window: WebviewWindow, state: State<App>, id: i64, codec: String, quality: String, height: i64) -> Res<Option<u64>> {
     let item = state.library.get(id)?;
     if item.favorite {
         return Err("favorite".into());
     }
     let source = Path::new(&item.path);
     let temp = export::temp_file(source.parent().unwrap_or(source), "mp4")?;
-    let options = shrink_options(codec, quality);
+    let options = shrink_options(codec, quality, height);
     with_job(&state, |job| export::make_clip(&state.library.tools, &item, &options, job, &temp, &reporter(&app, "convert")))?;
     let size = std::fs::metadata(&temp).map_err(|e| e.to_string())?.len();
     if size as f64 > item.size as f64 * 0.9 {
@@ -641,9 +660,11 @@ fn done(path: PathBuf, url: Option<String>, original_kept: bool) -> Res<Done> {
     })
 }
 
-/// Uploads a clip or picture to filebin.net and returns the link.
+/// Uploads a clip or picture and returns the link. `seconds` is how long tmpfiles keeps it.
 #[tauri::command(async)]
-fn share_item(app: AppHandle, state: State<App>, id: i64, options: Options) -> Res<Done> {
+fn share_item(app: AppHandle, state: State<App>, id: i64, options: Options, service: String, seconds: u32) -> Res<Done> {
+    let service = share::Service::parse(&service).ok_or("upload-failed")?;
+    let host = share::filebin_host(&state.settings.lock().unwrap().filebin_url)?;
     let item = state.library.get(id)?;
     let source = PathBuf::from(&item.path);
     let mut temp = None;
@@ -661,17 +682,19 @@ fn share_item(app: AppHandle, state: State<App>, id: i64, options: Options) -> R
         } else {
             let out = export::temp_file(&state.work, "mp4")?;
             with_job(&state, |job| export::make_clip(&state.library.tools, &item, &options, job, &out, &reporter(&app, "convert")))?;
+            // Kept until it is uploaded, so trying another place doesn't convert it again.
+            *state.last_made.lock().unwrap() = Some((id, key, out.clone()));
             temp = Some(out.clone());
             (out, "mp4".into())
         }
     };
     let name = format!("{}.{ext}", item.name);
     let size = std::fs::metadata(&file).map_err(|e| e.to_string())?.len();
-    let sent = with_job(&state, |job| share::upload(&file, &name, job, &reporter(&app, "upload")));
-    if let Some(t) = temp {
-        let _ = std::fs::remove_file(t);
+    let sent = with_job(&state, |job| share::upload(service, &host, seconds, &file, &name, job, &reporter(&app, "upload")))?;
+    // One left from an earlier try is in the work folder too.
+    if temp.is_some() || file.starts_with(&state.work) {
+        let _ = std::fs::remove_file(&file);
     }
-    let sent = sent?;
     state.library.add_link(&sent, &name, size as i64)?;
     Ok(Done { name, path: None, size, url: Some(sent.url), original_kept: false })
 }
@@ -775,6 +798,33 @@ fn delete_link(state: State<App>, id: i64) -> Res<()> {
     state.library.delete_link(id)
 }
 
+/// Opens a shared link in the person's browser.
+#[tauri::command(async)]
+fn open_link(state: State<App>, id: i64) -> Res<()> {
+    let url = state.library.link(id)?.2;
+    // The address came from a server, so only ever hand a web page to Windows.
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return Err("download-gone".into());
+    }
+    win::open(&url)
+}
+
+/// Saves a shared file to the Downloads folder.
+#[tauri::command(async)]
+fn download_link(app: AppHandle, state: State<App>, id: i64) -> Res<String> {
+    let (service, name, url) = state.library.link(id)?;
+    let service = share::Service::parse(&service).ok_or("download-failed")?;
+    // The name was a file's name, but make sure it can't point anywhere else.
+    let name = Path::new(&name).file_name().ok_or("download-failed")?.to_string_lossy().to_string();
+    let mut folder = app.path().download_dir().map_err(|e| e.to_string())?;
+    if cfg!(debug_assertions) && std::env::var_os("ZIPCLIP_DATA").is_some() {
+        folder = state.work.join("downloads");
+    }
+    let path = share::download(service, &url, &name, &folder)?;
+    state.downloaded.lock().unwrap().push(path.clone());
+    Ok(path.to_string_lossy().into())
+}
+
 /// Opens Explorer with a file ZipClip made selected.
 #[tauri::command(async)]
 fn show_made(state: State<App>, path: PathBuf) -> Res<()> {
@@ -842,13 +892,14 @@ pub fn run() {
                 deleted: Mutex::new(Vec::new()),
                 job: Mutex::new(None),
                 last_made: Mutex::new(None),
+                downloaded: Mutex::new(Vec::new()),
             });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             startup, windows_accent, save_settings, list_items, rescan, set_favorite, set_review, rename_item,
             recycle_items, show_in_folder, open_recycle_bin, viewable_image, preview_start, preview_read, preview_stop,
-            strip_frame, plan_export, export_clip, clip_to_clipboard, share_item, cancel_job, save_picture, list_links, delete_link, show_made, copy_text, copy_file, undo_recycle,
+            strip_frame, plan_export, export_clip, clip_to_clipboard, share_item, cancel_job, save_picture, list_links, delete_link, open_link, download_link, show_made, copy_text, copy_file, undo_recycle,
             disk_space, loudness, set_trim, export_other, plan_shrink, shrink_item, voice, set_marks, list_tags, save_tag, delete_tag, set_tag, check_updates, set_update_key, install_update, installed_codecs, open_codec_page
         ])
         .build(tauri::generate_context!())

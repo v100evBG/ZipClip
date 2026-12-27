@@ -20,10 +20,10 @@ ZipClip tells you when there is a new version, and **Update now** installs it.
 - **Draw on a video:** add text, arrows, boxes and blur, and choose when each one appears. They are saved with the video in ZipClip and only drawn into the copies you make, so the original stays untouched.
 - **Tags:** put your own colored tags on videos and pictures, see them in the library and filter by them.
 - **Make it fit:** pick Discord's free limit or any size, and the result always stays under it. Separate sound levels for the game, the microphone and voice chat, video format, resolution, frame rate and audio tracks are there if you need them.
-- **Share:** drag any file into Discord or copy it and paste, with no smaller copy needed if it already fits. Or get a [filebin.net](https://filebin.net) link with one click. Anyone with the link can download or delete the file, and it expires after about a week.
+- **Share:** drag any file into Discord or copy it and paste, with no smaller copy needed if it already fits. Or get a link from [filebin.net](https://filebin.net) (no size limit, about a week), [tmpfiles.org](https://tmpfiles.org) (up to 100 MB, 10 minutes to 2 days) or [uguu.me](https://uguu.me) (up to 128 MB, 3 hours). Anyone with the link can download the file, and on filebin also delete it. You can use your own filebin server.
 - **Save a frame** as a picture, and turn HDR screenshots into normal ones.
 - **Keep or delete:** go through a year, a month, a game or a size group one file at a time and swipe to decide. Nothing is deleted until the end.
-- **Free up space:** the biggest files first, with a preview and the free space on your disk.
+- **Free up space:** the biggest files first, with a preview and the free space on your disk. Double-click one to open it.
 - **Shrink old recordings:** converts them to HEVC or AV1 instead of deleting them. This lowers the quality somewhat, and the originals go to the Recycle Bin.
 - **Several at once:** select files in the library to favorite, delete or make them smaller together.
 - **GIF, MP3 and OGG:** save a short part as a GIF, or just the sound.
@@ -89,7 +89,7 @@ To publish a version:
 
 The script needs the private signing key in `%USERPROFILE%\.zipclip\update.key`. Keep a backup somewhere safe and never publish it. Without it, installed copies can't be updated.
 
-For a fork, change `HOME` in `installer/src/release.rs`, `PUBLIC_KEY` in `installer/src/main.rs` and `$repo` in `scripts/release.ps1`. Settings can also point to a private repository, and its key is kept in Windows Credential Manager.
+Settings can check another GitHub repository for new versions, but only files signed with ZipClip's key are installed. For a fork, change `HOME` in `installer/src/release.rs`, `PUBLIC_KEY` in `installer/src/main.rs` and `$repo` in `scripts/release.ps1`. Settings can also point to a private repository, and its key is kept in Windows Credential Manager.
 
 ## How it is put together
 
@@ -101,7 +101,7 @@ For a fork, change `HOME` in `installer/src/release.rs`, `PUBLIC_KEY` in `instal
 | `src-tauri/src/media.rs` | Everything that runs FFmpeg |
 | `src-tauri/src/codecs.rs` | Checking which video formats Windows can play |
 | `src-tauri/src/export.rs` | Trimming, compressing, drawing and saving frames |
-| `src-tauri/src/share.rs` | Uploading to filebin.net |
+| `src-tauri/src/share.rs` | Uploading and downloading shared files |
 | `src-tauri/src/jxr.rs` | HDR screenshots, using Windows' own decoder |
 | `installer/` | ZipClip Setup, and the code that finds new versions |
 | `scripts/` | Getting FFmpeg and publishing a version |

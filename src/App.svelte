@@ -5,6 +5,7 @@
   import { t } from "./lib/i18n";
   import { job } from "./lib/job.svelte";
   import type { View } from "./lib/types";
+  import Changelog from "./Changelog.svelte";
   import CodecDialog from "./CodecDialog.svelte";
   import JobDialog from "./JobDialog.svelte";
   import Links from "./Links.svelte";
@@ -84,7 +85,7 @@
           <!-- The library stays alive behind the viewer, so going back keeps the scroll position. -->
           {#if app.view === "library"}<div class="page" inert={!!app.viewer}><Library /></div>{/if}
           {#if app.view === "review"}<Review />{/if}
-          {#if app.view === "space"}<Space />{/if}
+          {#if app.view === "space"}<div class="page" inert={!!app.viewer}><Space /></div>{/if}
           {#if app.view === "stats"}<Stats />{/if}
           {#if app.view === "links"}<Links />{/if}
           {#if app.view === "settings"}<Settings />{/if}
@@ -95,7 +96,7 @@
   {/if}
 {/if}
 
-{#if app.ready}<JobDialog /><ShrinkDialog /><CodecDialog />{/if}
+{#if app.ready}<JobDialog /><ShrinkDialog /><CodecDialog /><Changelog />{/if}
 
 <style>
   .shell { height: 100%; display: grid; grid-template-columns: 192px 1fr; }

@@ -86,6 +86,8 @@ pub struct Link {
     pub shared_label: Option<String>,
     /// active, expired or deleted
     pub state: &'static str,
+    /// filebin, tmpfiles or uguu
+    pub service: String,
 }
 
 struct Inner {
@@ -261,6 +263,10 @@ impl Library {
                      COMMIT;",
                 )?;
             }
+            // Added in 0.4.0, when other places to upload to were added.
+            if db.query_row("SELECT count(*) FROM pragma_table_info('links') WHERE name='service'", [], |r| r.get::<_, i64>(0))? == 0 {
+                db.execute_batch("ALTER TABLE links ADD COLUMN service TEXT NOT NULL DEFAULT 'filebin'")?;
+            }
             // Added in 0.4.0: SteelSeries Moments, tags and drawings. Clips that were already found are read once more for their details.
             if db.query_row("SELECT count(*) FROM pragma_table_info('items') WHERE name='gone'", [], |r| r.get::<_, i64>(0))? == 0 {
                 db.execute_batch(
@@ -304,8 +310,8 @@ impl Library {
         inner
             .db
             .execute(
-                "INSERT INTO links(bin,name,url,size,expires,shared) VALUES(?,?,?,?,?,?)",
-                params![up.bin, name, up.url, size, up.expires, chrono::Utc::now().timestamp()],
+                "INSERT INTO links(bin,name,url,size,expires,shared,service) VALUES(?,?,?,?,?,?,?)",
+                params![up.bin, name, up.url, size, up.expires, chrono::Utc::now().timestamp(), up.service.name()],
             )
             .map(|_| ())
             .map_err(|e| e.to_string())
@@ -315,13 +321,13 @@ impl Library {
         let inner = self.inner.lock().unwrap();
         let run = || -> rusqlite::Result<Vec<Link>> {
             let now = chrono::Utc::now().timestamp();
-            let mut q = inner.db.prepare_cached("SELECT id,name,url,size,expires,shared,deleted FROM links ORDER BY id DESC")?;
+            let mut q = inner.db.prepare_cached("SELECT id,name,url,size,expires,shared,deleted,service FROM links ORDER BY id DESC")?;
             let rows = q
                 .query_map([], |r| {
                     let (expires, shared): (i64, i64) = (r.get(4)?, r.get(5)?);
                     let state = if r.get(6)? { "deleted" } else if expires < now { "expired" } else { "active" };
                     let shared_label = (shared > 0).then(|| win::date_time_labels(shared).0);
-                    Ok(Link { id: r.get(0)?, name: r.get(1)?, url: r.get(2)?, size: r.get(3)?, expires, date_label: win::date_time_labels(expires).0, shared_label, state })
+                    Ok(Link { id: r.get(0)?, name: r.get(1)?, url: r.get(2)?, size: r.get(3)?, expires, date_label: { let (date, time) = win::date_time_labels(expires); format!("{date} {time}") }, shared_label, state, service: r.get(7)? })
                 })?
                 .collect();
             rows
@@ -331,13 +337,19 @@ impl Library {
 
     /// Deletes the upload from the service first, and marks it as gone only when that worked.
     pub fn delete_link(&self, id: i64) -> Result<(), String> {
-        let bin: String = {
-            let inner = self.inner.lock().unwrap();
-            inner.db.query_row("SELECT bin FROM links WHERE id=?", [id], |r| r.get(0)).map_err(|e| e.to_string())?
-        };
-        crate::share::delete(&bin)?;
+        let (service, _, url) = self.link(id)?;
+        if service != "filebin" {
+            return Err("upload-failed".into());
+        }
+        crate::share::delete(&url)?;
         let inner = self.inner.lock().unwrap();
         inner.db.execute("UPDATE links SET deleted=1 WHERE id=?", [id]).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    /// Where a shared file was sent, its name and its address.
+    pub fn link(&self, id: i64) -> Result<(String, String, String), String> {
+        let inner = self.inner.lock().unwrap();
+        inner.db.query_row("SELECT service,name,url FROM links WHERE id=?", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(|e| e.to_string())
     }
 
     pub fn get(&self, id: i64) -> Result<Item, String> {
@@ -844,7 +856,7 @@ mod tests {
     #[test]
     fn old_links_are_kept_as_history() {
         let lib = library();
-        let up = |bin: &str, expires| crate::share::Uploaded { bin: bin.into(), url: format!("https://x/{bin}"), expires };
+        let up = |bin: &str, expires| crate::share::Uploaded { service: crate::share::Service::Filebin, bin: bin.into(), url: format!("https://x/{bin}"), expires };
         let now = chrono::Utc::now().timestamp();
         lib.add_link(&up("a", now - 10), "a.mp4", 1).unwrap();
         lib.add_link(&up("b", now + 1000), "b.mp4", 1).unwrap();

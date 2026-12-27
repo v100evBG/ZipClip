@@ -1,5 +1,6 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { newerThan } from "./changelog";
 import { isClip } from "./format";
 import { t, updateError } from "./i18n";
 import { applyTheme } from "./theme";
@@ -7,7 +8,7 @@ import type { Codecs, Item, Link, Settings, Tag, View } from "./types";
 
 class App {
   ready = $state(false);
-  settings = $state<Settings>({ folder: null, more_folders: [], lang: "en", theme: "system", accent: null, clips_folder: null, discord: "free", autoplay: true, surprise: "all", check_updates: true, update_repo: "", codecs_checked: false });
+  settings = $state<Settings>({ folder: null, more_folders: [], lang: "en", theme: "system", accent: null, clips_folder: null, discord: "free", autoplay: true, surprise: "all", check_updates: true, update_repo: "", codecs_checked: false, filebin_url: "", last_version: "" });
   suggested = $state<string | null>(null);
   /** Where SteelSeries Moments keeps its clips, if it is on this PC. */
   moments = $state<string | null>(null);
@@ -25,6 +26,8 @@ class App {
   links = $state.raw<Link[]>([]);
   tags = $state.raw<Tag[]>([]);
   view = $state<View>("library");
+  /** The change log, when it is open: everything, or what came after the version in `since`. */
+  changes = $state.raw<{ since: string | null } | null>(null);
   /** Files the open viewer steps through, and which one is showing. */
   viewer = $state.raw<{ ids: number[]; id: number; /** Opened with Surprise me: always starts playing and offers another surprise. */ play?: boolean } | null>(null);
   toast = $state.raw<{ text: string; action?: { label: string; run: () => void } } | null>(null);
@@ -103,6 +106,7 @@ export async function start() {
     }, 150);
   });
   app.ready = true;
+  announce();
   findCodecs();
   loadLinks();
   loadTags();
@@ -120,6 +124,16 @@ export async function start() {
   }
   setInterval(() => { if (!document.hidden) refresh(); }, 60_000);
   await refresh();
+}
+
+/** Shows what is new, once, after an update. */
+function announce() {
+  const { folder, last_version } = app.settings;
+  if (last_version === app.version) return;
+  // Versions before 0.4.0 didn't note which one ran, and 0.3.2 was the last of those.
+  const since = last_version || "0.3.2";
+  if (folder && newerThan(since, app.version).length) app.changes = { since };
+  saveSettings({ last_version: app.version }).catch(() => {});
 }
 
 const findCodecs = () => invoke<Codecs>("installed_codecs").then((c) => (app.codecs = c)).catch(() => {});

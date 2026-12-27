@@ -9,7 +9,9 @@
   import { DISCORD } from "./lib/types";
 
   let box: HTMLDialogElement;
-  let codec = $state("hevc"), quality = $state("normal"), months = $state(3), sure = $state(false);
+  let codec = $state("hevc"), quality = $state("normal"), height = $state(0), months = $state(3), sure = $state(false);
+  /** Average megabits per second of the videos here, after shrinking, for each quality. */
+  let speeds = $state.raw<Record<string, number>>({});
   let expected = $state.raw(new Map<number, number>());
   $effect(() => {
     if (batch.open) batch.unseen = false;
@@ -30,13 +32,33 @@
     const before = Date.now() / 1000 - months * 30 * 86_400;
     return videos.filter((i) => !isClip(i) && i.taken < before);
   });
+  let tallest = $derived(pool.reduce((max, i) => Math.max(max, i.height), 0));
+  let heights = $derived([2160, 1440, 1080, 720, 480].filter((h) => h < tallest));
+  /** 0 keeps the size, also when the chosen one is not on offer for these videos. */
+  let target = $derived(heights.includes(height) ? height : 0);
   $effect(() => {
-    const ids = pool.map((i) => i.id), wanted = { codec, quality };
+    const videos = pool, ids = videos.map((i) => i.id), wanted = { codec, height: target }, chosen = quality;
+    speeds = {};
     if (!ids.length || batch.goal !== "shrink") return;
     let current = true;
-    invoke<[number, number][]>("plan_shrink", { ids, ...wanted }).then((list) => { if (current) expected = new Map(list); }).catch(() => {});
+    const plan = (q: string) => invoke<[number, number][]>("plan_shrink", { ids, ...wanted, quality: q });
+    Promise.all(["normal", "low"].map(plan)).then((plans) => {
+      if (!current) return;
+      expected = new Map(plans[chosen === "low" ? 1 : 0]);
+      speeds = Object.fromEntries(["normal", "low"].map((q, n) => {
+        const sizes = new Map(plans[n]), known = videos.filter((i) => sizes.has(i.id));
+        const seconds = known.reduce((s, i) => s + i.duration, 0);
+        return [q, seconds ? (known.reduce((s, i) => s + sizes.get(i.id)!, 0) * 8) / seconds / 1e6 : 0];
+      }));
+    }).catch(() => {});
     return () => { current = false; };
   });
+  /** What to expect at 60 fps when there are no videos to measure, from the same figures the app plans with. */
+  function typical(q: string) {
+    const h = target || 1080;
+    return ((codec === "av1" ? 0.034 : 0.04) * h * h * (16 / 9) * 30 * 2 ** 0.6 * (q === "low" ? 0.8 : 1.5)) / 1e6;
+  }
+  const rate = (q: string) => (speeds[q] || typical(q)).toLocaleString(app.region, { maximumFractionDigits: 1 });
   let free = $derived(pool.filter((i) => !i.favorite));
   const win = (i: { id: number; size: number }) => i.size - (expected.get(i.id) ?? i.size);
   /** Only the ones that get clearly smaller, with the biggest win first in case it is stopped early. */
@@ -48,7 +70,7 @@
     : t(batch.stage === "done" ? (batch.stopping ? "stopped" : "batchReady") : batch.picked.length ? "shrinkPicked" : "shrinkOld"),
   );
   function go() {
-    runBatch(list.map((i) => i.id), batch.goal === "copies" ? { goal: "copies", target: limit } : { goal: "shrink", codec, quality });
+    runBatch(list.map((i) => i.id), batch.goal === "copies" ? { goal: "copies", target: limit } : { goal: "shrink", codec, quality, height: target });
   }
 </script>
 
@@ -72,9 +94,10 @@
     {#if batch.goal === "shrink"}
       <div class="two">
         <label>{t("codec")}<select bind:value={codec}><option value="hevc">HEVC</option><option value="av1">AV1</option></select></label>
-        <label>{t("quality")}<select bind:value={quality}><option value="normal">{t("qNormal")}</option><option value="low">{t("qLow")}</option></select></label>
+        <label>{t("quality")}<select bind:value={quality}><option value="normal">{t("qAbout", { q: t("qNormal"), n: rate("normal") })}</option><option value="low">{t("qAbout", { q: t("qLowShort"), n: rate("low") })}</option></select></label>
       </div>
-      <p class="dim">{t(codec === "av1" ? "av1Slow" : "hevcNote")}</p>
+      <label>{t("resolution")}<select bind:value={() => target, (v) => (height = v)}><option value={0}>{t("keepSize")}</option>{#each heights as h (h)}<option value={h}>{h}p</option>{/each}</select></label>
+      <p class="dim">{t("mbpsNote")} {t(codec === "av1" ? "av1Slow" : "hevcNote")}</p>
       <div class="warn"><CircleAlert size={18} /><div><b>{t("shrinkWarnTitle")}</b><p>{t("shrinkWarn")}</p></div></div>
     {:else}<p class="dim">{t("copiesNote")}</p>{/if}
     {#if list.length}

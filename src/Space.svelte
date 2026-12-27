@@ -24,6 +24,7 @@
   });
   let shown = $derived(items.find((i) => i.id === current) ?? items[0]);
 
+  const open = (id: number) => (app.viewer = { ids: items.map((i) => i.id), id });
   async function remove() {
     const ids = chosen.map((i) => i.id);
     busy = true; // also closes the preview, so Windows can move the file
@@ -42,7 +43,7 @@
         <li class={{ on: picked[item.id] && !item.favorite, current: shown?.id === item.id }}>
           {#if item.favorite}<span class="lock" title={t("protectedFile")}><Star size={17} fill="currentColor" /></span>
           {:else}<label class="tick"><input type="checkbox" bind:checked={picked[item.id]} aria-label="{f.label(item)}, {f.day(item)} {item.time_label}" /></label>{/if}
-          <button onclick={() => (current = item.id)}>
+          <button title={t("openHint")} onclick={() => (current = item.id)} ondblclick={() => open(item.id)} onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); open(item.id); } }}>
             <span class="pic"><Thumb {item} /></span>
             <span class="text"><strong>{f.label(item)}</strong><span class="dim num">{f.day(item)} {item.time_label}{f.isClip(item) ? `, ${t("clip")}` : ""}{item.favorite ? `, ${t("protectedFile")}` : ""}</span></span>
             <b class="num">{f.size(item.size)}</b>
@@ -51,7 +52,7 @@
       {/snippet}
     </Virtual></div>
     <div class="preview">
-      {#if shown && !busy}
+      {#if shown && !busy && !app.viewer}
         <div class="media">{#key shown.id}<Media item={shown} mini />{/key}</div>
         <h2>{f.label(shown)}</h2>
         <p class="dim num">{shown.date_label} {shown.time_label}</p>

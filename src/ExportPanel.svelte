@@ -1,5 +1,6 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
+  import { untrack } from "svelte";
   import { CircleAlert, CircleCheck, ClipboardCopy, Download, Link, Replace } from "@lucide/svelte";
   import { app } from "./lib/app.svelte";
   import { label, size, trackKinds } from "./lib/format";
@@ -15,7 +16,7 @@
   type Choice = "original" | "discord" | "small" | "own";
   let limits = $derived({ discord: DISCORD[app.settings.discord], small: 10 });
   let choice = $state<Choice>("original"), own = $state(50);
-  let adv = $state<Pick<Options, "codec" | "height" | "fps" | "quality" | "audio">>({ codec: "auto", height: 0, fps: 0, quality: "high", audio: "auto" });
+  let adv = $state<Pick<Options, "codec" | "height" | "fps" | "quality" | "audio">>({ codec: "auto", height: 0, fps: 0, quality: "high", audio: untrack(() => item.audio_tracks) > 1 ? "mix" : "auto" });
   let exact = $state(false);
   let summary = $state<Summary | null>(null), problem = $state("");
 
@@ -105,7 +106,8 @@
       <label>{t("frameRate")}<select bind:value={adv.fps}><option value={0}>{t("auto")}</option>{#each rates.filter((r) => r < Math.round(item.fps)) as r (r)}<option value={r}>{r} fps</option>{/each}</select></label>
       {#if !target}<label>{t("quality")}<select bind:value={adv.quality}><option value="high">{t("qHigh")}</option><option value="normal">{t("qNormal")}</option><option value="low">{t("qLow")}</option></select></label>{/if}
       {#if item.audio_tracks}
-        <label>{t("audio")}<select bind:value={adv.audio}><option value="auto">{t("auto")}</option>
+        <label>{t("audio")}<select bind:value={adv.audio}>
+          {#if item.audio_tracks < 2}<option value="auto">{t("auto")}</option>{/if}
           {#if item.audio_tracks > 1}<option value="mix">{t(item.audio_tracks > 2 ? "aMixAll" : "aMix")}</option><option value="separate">{t("aSeparate")}</option><option value="game">{t("aGame")}</option>{#if kinds.includes("mic")}<option value="mic">{t("aMic")}</option>{/if}{/if}
           <option value="none">{t("aNone")}</option></select></label>
       {/if}
